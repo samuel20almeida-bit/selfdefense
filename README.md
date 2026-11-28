@@ -41,13 +41,28 @@ Depois abra <http://localhost:8080>.
 npm test
 ```
 
-São 27 testes com movimentos sintéticos, sem câmera. Eles cobrem cada um dos oito golpes, casos que **não** devem contar (passo, corpo inteiro se movendo, movimento lento, pernas fora do quadro), o treino guiado (fases, combinações, pausa) e o progresso (XP, sequência de dias, conquistas).
+São 30 testes com movimentos sintéticos, sem câmera, vistos como por uma câmera a 45°. Eles cobrem cada um dos oito golpes, casos que **não** devem contar (passo, corpo se mexendo, movimento lento, pernas fora do quadro, braço escondido "copiando" o outro), o treino guiado (fases, combinações, pausa) e o progresso (XP, sequência de dias, conquistas).
+
+## Calibração com movimentos reais
+
+Se os golpes forem contados errado no seu celular:
+
+1. No app, abra **Ajustes → Gravar calibração (45 s)** e siga a voz: ficar parada, mexer o corpo sem golpear, 5 jabs, 5 diretos e golpes à vontade.
+2. Toque em **Salvar arquivo**. O arquivo guarda **só os pontos do corpo**, sem nenhuma imagem e sem os pontos do rosto.
+3. Envie o arquivo para a pasta `calibracao/` do repositório (no GitHub: **Add file → Upload files**).
+4. Para ver o que o detector conta em cada trecho:
+
+```bash
+node tools/avaliar-calibracao.mjs calibracao/arquivo.json
+```
 
 ## Como funciona
 
 | Arquivo | O que faz |
 |---|---|
-| `src/strikes.js` | Detector de golpes. Cada membro tem uma máquina de estados (guarda → golpe → recuperação), medida em relação ao ombro ou ao quadril, em 3D. A classificação usa a direção do movimento nos eixos do tronco e o ângulo do cotovelo ou do joelho. |
+| `src/strikes.js` | Detector de golpes (versão 2, calibrada com vídeo real). Trabalha na imagem 2D, medindo tudo em alturas de tronco. Cada membro tem "rajadas" de movimento rápido, e cada rajada é classificada pela forma: o braço estica (reto), o punho sobe até o rosto (uppercut) ou o cotovelo sobe até o ombro (gancho/cotovelada). Membros escondidos são ignorados, e quando os dois lados "golpeiam" juntos, só vale o mais forte. |
+| `src/recorder.js` | Gravação de calibração (só pontos do corpo). |
+| `tools/avaliar-calibracao.mjs` | Roda o detector sobre um arquivo de calibração. |
 | `src/training.js` | Treino guiado: fases, combinações e conferência dos golpes. |
 | `src/content.js` | Níveis, combinações, aquecimento e fichas de técnica. |
 | `src/progress.js` | XP, níveis, sequência de dias e conquistas (salvos no `localStorage`). |
@@ -60,6 +75,7 @@ A detecção de pose usa o [MediaPipe Pose Landmarker](https://ai.google.dev/edg
 ## Antes de divulgar
 
 - **Revisão técnica**: os textos de técnica são uma primeira versão e precisam ser revisados por uma professora ou professor de Muay Thai.
-- **Calibração com vídeos reais**: os limites do detector foram ajustados com movimentos simulados. Use "Mostrar dados técnicos" nos ajustes para ver velocidade, extensão e ângulos ao vivo.
-- Chutes vindos direto na direção da câmera são os mais difíceis de reconhecer. Ficar levemente de lado (uns 45°) ajuda.
+- **Calibração**: o detector foi ajustado com um vídeo real de sombra (boxe) filmado de lado com celular. Num vídeo de 39 s com 31 socos retos, ele acerta 28–29 retos com 3–6 detecções falsas, entre 15 e 30 quadros por segundo. Ganchos e uppercuts são menos precisos. **Cotovelada, joelhada, teep e chute ainda não foram testados com vídeo real**; para isso, grave calibrações com esses golpes.
+- Golpes vindos direto na direção da câmera são os mais difíceis de reconhecer. **Fique de lado ou a 45° da câmera.**
+- Abaixo de ~10 quadros por segundo (celulares mais simples), parte dos golpes não é contada. O app avisa quando isso acontece.
 - As velocidades são estimativas do modelo de pose, não medições físicas. O app não mede força.

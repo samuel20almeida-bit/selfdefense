@@ -317,6 +317,8 @@ select, input[type="range"] { width: 100%; }
 select { background: var(--surface-2); color: var(--text); border: 0; border-radius: 10px; padding: 10px; font: inherit; }
 input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; }
 input[type="range"] { accent-color: var(--accent); }
+.calib { grid-column: 1 / -1; margin-top: 4px; }
+.calib .hint { margin-top: 6px; }
 .debug { margin: 12px 0 0; font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; }
 
 .panel { background: var(--surface); border-radius: var(--radius); padding: 16px; align-self: start; }

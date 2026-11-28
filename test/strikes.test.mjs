@@ -1,13 +1,17 @@
 // Testes do detector com movimentos sintéticos (sem câmera).
 // Rodar com: npm test
+//
+// Os movimentos são montados em 3D (metros, y para baixo, z negativo em
+// direção à câmera) e projetados na imagem como uma câmera vendo a pessoa
+// a 45°, que é como o app pede para treinar. A calibração principal do
+// detector foi feita com vídeo real; estes testes protegem as regras.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { StrikeDetector, LM, jointAngle } from '../src/strikes.js';
 
-// Coordenadas no estilo do MediaPipe: metros, y para baixo, z negativo em
-// direção à câmera. A pessoa está de frente para a câmera.
 const FPS = 30;
 const DT = 1000 / FPS;
+const SIZE = 1000;
 
 const v = (x, y, z) => ({ x, y, z });
 const lerpV = (a, b, k) => v(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k);
@@ -20,7 +24,7 @@ const BASE = {
   [LM.R_HIP]: v(-0.1, 0, 0),
 };
 
-// Posição de guarda: punhos na altura do queixo, de pé.
+// Guarda: punhos no queixo, cotovelos para baixo; de pé.
 const GUARD = {
   left: { m: v(0.2, -0.27, -0.15), t: v(0.12, -0.52, -0.22) },
   right: { m: v(-0.2, -0.27, -0.15), t: v(-0.12, -0.52, -0.22) },
@@ -30,7 +34,7 @@ const STAND = {
   right: { m: v(-0.11, 0.45, -0.02), t: v(-0.12, 0.88, 0) },
 };
 
-// Picos de cada golpe: m = cotovelo/joelho, t = punho/tornozelo.
+// Picos: m = cotovelo/joelho, t = punho/tornozelo.
 const PEAK = {
   retoEsq: { m: v(0.16, -0.47, -0.3), t: v(0.1, -0.5, -0.6) },
   retoDir: { m: v(-0.14, -0.47, -0.3), t: v(-0.05, -0.5, -0.6) },
@@ -44,7 +48,11 @@ const PEAK = {
 };
 const UPPERCUT_START = { m: v(-0.2, -0.2, -0.12), t: v(-0.12, -0.3, -0.25) };
 
-function pose({ arms = {}, legs = {}, offset = v(0, 0, 0) } = {}) {
+// Câmera a 45°, projeção ortográfica simples.
+const C = Math.SQRT1_2;
+const project = (p) => ({ x: 0.5 + (p.x * C - p.z * C) * 0.5, y: 0.45 + p.y * 0.5 });
+
+function pose({ arms = {}, legs = {}, offset = v(0, 0, 0), vis = {} } = {}) {
   const lm = Array.from({ length: 33 }, () => v(0, 0, 0));
   for (const [i, p] of Object.entries(BASE)) lm[i] = p;
   const a = { ...GUARD, ...arms };
@@ -53,26 +61,28 @@ function pose({ arms = {}, legs = {}, offset = v(0, 0, 0) } = {}) {
   [lm[LM.R_ELBOW], lm[LM.R_WRIST]] = [a.right.m, a.right.t];
   [lm[LM.L_KNEE], lm[LM.L_ANKLE]] = [l.left.m, l.left.t];
   [lm[LM.R_KNEE], lm[LM.R_ANKLE]] = [l.right.m, l.right.t];
-  return lm.map((p) => v(p.x + offset.x, p.y + offset.y, p.z + offset.z));
+  const world = lm.map((p) => v(p.x + offset.x, p.y + offset.y, p.z + offset.z));
+  const image = world.map((p, i) => ({ ...project(p), visibility: vis[i] ?? 0.95 }));
+  return { image, world, width: SIZE, height: SIZE };
 }
 
 const limbLerp = (a, b, k) => ({ m: lerpV(a.m, b.m, k), t: lerpV(a.t, b.t, k) });
 
 // Parado, vai ao pico em `outMs`, volta em `backMs`, parado.
-function strikeFrames(kind, side, from, peak, { outMs = 150, backMs = 200, holdMs = 300 } = {}) {
+function strikeFrames(kind, side, from, peak, { outMs = 150, backMs = 200, holdMs = 300, vis } = {}) {
   const frames = [];
-  const push = (limb) => frames.push(pose({ [kind === 'arm' ? 'arms' : 'legs']: { [side]: limb } }));
+  const push = (limb) => frames.push(pose({ [kind === 'arm' ? 'arms' : 'legs']: { [side]: limb }, vis }));
   for (let t = 0; t < holdMs; t += DT) push(from);
   for (let t = DT; t <= outMs; t += DT) push(limbLerp(from, peak, t / outMs));
   for (let t = DT; t <= backMs; t += DT) push(limbLerp(peak, from, t / backMs));
-  for (let t = 0; t < holdMs; t += DT) push(from);
+  for (let t = 0; t < holdMs + 300; t += DT) push(from);
   return frames;
 }
 
-function run(frames, options, image) {
+function run(frames, options) {
   const det = new StrikeDetector(options);
   const events = [];
-  frames.forEach((f, i) => events.push(...det.update(f, i * DT, image)));
+  frames.forEach((f, i) => events.push(...det.update(f, i * DT)));
   return events;
 }
 
@@ -100,8 +110,7 @@ test('direto com o braço de trás', () => {
 });
 
 test('base canhota inverte jab e direto', () => {
-  const ev = run(strikeFrames('arm', 'right', GUARD.right, PEAK.retoDir), { stance: 'canhota' });
-  assert.deepEqual(types(ev), ['jab']);
+  assert.deepEqual(types(run(strikeFrames('arm', 'right', GUARD.right, PEAK.retoDir), { stance: 'canhota' })), ['jab']);
 });
 
 test('gancho', () => {
@@ -135,19 +144,45 @@ test('dar um passo não é golpe', () => {
 });
 
 test('pernas fora do quadro: chutes são ignorados', () => {
-  const image = Array.from({ length: 33 }, (_, i) => ({ visibility: i >= 25 ? 0.1 : 0.99 }));
-  const frames = strikeFrames('leg', 'right', STAND.right, PEAK.chuteDir, { outMs: 250 });
-  assert.equal(run(frames, {}, image).length, 0);
+  const vis = Object.fromEntries([25, 26, 27, 28].map((i) => [i, 0.1]));
+  assert.equal(run(strikeFrames('leg', 'right', STAND.right, PEAK.chuteDir, { outMs: 250, vis })).length, 0);
+});
+
+test('braço escondido não conta golpe', () => {
+  const vis = { [LM.R_ELBOW]: 0.35, [LM.R_WRIST]: 0.35 };
+  assert.equal(run(strikeFrames('arm', 'right', GUARD.right, PEAK.retoDir, { vis })).length, 0);
+});
+
+test('braço escondido que "copia" o outro: só conta o braço visível', () => {
+  // O MediaPipe às vezes move o braço escondido junto com o golpe do outro.
+  const frames = [];
+  const seq = (k) => ({ left: limbLerp(GUARD.left, PEAK.retoEsq, k), right: limbLerp(GUARD.right, PEAK.retoDir, k * 0.8) });
+  const vis = { [LM.R_ELBOW]: 0.4, [LM.R_WRIST]: 0.4 };
+  for (let i = 0; i < 10; i++) frames.push(pose({ vis }));
+  for (let i = 1; i <= 5; i++) frames.push(pose({ arms: seq(i / 5), vis }));
+  for (let i = 1; i <= 6; i++) frames.push(pose({ arms: seq(1 - i / 6), vis }));
+  for (let i = 0; i < 20; i++) frames.push(pose({ vis }));
+  const ev = run(frames);
+  assert.deepEqual(ev.map((e) => `${e.side} ${e.type}`), ['left jab']);
+});
+
+test('dois braços juntos: conta só o movimento mais forte', () => {
+  const frames = [];
+  const seq = (k) => ({ left: limbLerp(GUARD.left, PEAK.retoEsq, k), right: limbLerp(GUARD.right, PEAK.retoDir, k * 0.75) });
+  for (let i = 0; i < 10; i++) frames.push(pose());
+  for (let i = 1; i <= 5; i++) frames.push(pose({ arms: seq(i / 5) }));
+  for (let i = 1; i <= 6; i++) frames.push(pose({ arms: seq(1 - i / 6) }));
+  for (let i = 0; i < 20; i++) frames.push(pose());
+  assert.equal(run(frames).length, 1);
 });
 
 test('movimento lento não é golpe', () => {
-  const ev = run(strikeFrames('arm', 'left', GUARD.left, PEAK.retoEsq, { outMs: 1500, backMs: 1500 }));
-  assert.equal(ev.length, 0);
+  assert.equal(run(strikeFrames('arm', 'left', GUARD.left, PEAK.retoEsq, { outMs: 1500, backMs: 1500 })).length, 0);
 });
 
 test('mover o corpo inteiro não é golpe', () => {
   const frames = [];
-  for (let i = 0; i < 30; i++) frames.push(pose({ offset: v(0, 0, (-0.6 * i) / 6) }));
+  for (let i = 0; i < 40; i++) frames.push(pose({ offset: v(0.4 * Math.sin(i / 3), 0.15 * Math.sin(i / 2), 0) }));
   assert.equal(run(frames).length, 0);
 });
 
@@ -158,11 +193,11 @@ test('dois jabs seguidos contam dois', () => {
 
 test('guarda baixa é sinalizada', () => {
   const lowRight = { m: v(-0.2, -0.15, -0.05), t: v(-0.2, 0.05, -0.1) };
-  const frames = strikeFrames('arm', 'left', GUARD.left, PEAK.retoEsq).map((f) => {
-    f[LM.R_ELBOW] = lowRight.m;
-    f[LM.R_WRIST] = lowRight.t;
-    return f;
-  });
+  const frames = [];
+  for (let t = 0; t < 300; t += DT) frames.push(pose({ arms: { right: lowRight } }));
+  for (let t = DT; t <= 150; t += DT) frames.push(pose({ arms: { right: lowRight, left: limbLerp(GUARD.left, PEAK.retoEsq, t / 150) } }));
+  for (let t = DT; t <= 200; t += DT) frames.push(pose({ arms: { right: lowRight, left: limbLerp(PEAK.retoEsq, GUARD.left, t / 200) } }));
+  for (let t = 0; t < 500; t += DT) frames.push(pose({ arms: { right: lowRight } }));
   const ev = run(frames);
   assert.equal(ev.length, 1);
   assert.equal(ev[0].guardDown, true);

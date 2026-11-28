@@ -11,6 +11,7 @@ import {
   saveProgress,
 } from './progress.js';
 import { beep, bell, speak, stopSpeaking, unlockAudio } from './audio.js';
+import { Recorder } from './recorder.js';
 
 // MediaPipe é carregado de uma CDN pública, com versão fixa.
 const MP_VERSION = '0.10.35';
@@ -65,6 +66,8 @@ let levelId = LEVELS[0].id;
 let session = null;
 let wakeLock = null;
 let progress = loadProgress();
+let recorder = null;
+let calibFile = null;
 const detector = new StrikeDetector();
 const highlight = {};
 
@@ -287,7 +290,7 @@ function togglePause() {
   }
 }
 
-function endSession({ completed = false, save = session?.save } = {}) {
+function endSession({ completed = false, save = session?.save, quiet = false } = {}) {
   if (!session) return;
   const s = session;
   const durationMs = sessionElapsed();
@@ -324,7 +327,7 @@ function endSession({ completed = false, save = session?.save } = {}) {
     unlocked = r.unlocked;
     saveProgress(progress);
   }
-  if (record.strikes > 0 || completed || s.test) showSummary(record, { xp, unlocked, prevBest, saved: save });
+  if (!quiet && (record.strikes > 0 || completed || s.test)) showSummary(record, { xp, unlocked, prevBest, saved: save });
 }
 
 function setRunningUi(on) {
@@ -370,7 +373,9 @@ function loop() {
     const image = result.landmarks?.[0];
     const world = result.worldLandmarks?.[0];
     if (image) lastPoseAt = now;
-    if (world) for (const s of detector.update(world, now, image)) onStrike(s, now);
+    const strikes = detector.update({ image, world, width: v.videoWidth, height: v.videoHeight }, now);
+    for (const s of strikes) onStrike(s, now);
+    if (recorder) recorder.addFrame(now, image, world);
     draw(image, now);
     renderFrameHint(!!image, now);
     if (el.debug.checked) renderDebug(!!image);
@@ -379,12 +384,14 @@ function loop() {
   if (session?.workout) handleSignals(session.workout.tick(now));
   if (session?.test) tickTest(now);
   if (session) renderClock();
+  if (recorder) tickCalibration(now);
   requestAnimationFrame(loop);
 }
 
 // ---------- golpes ----------
 function onStrike(s, now) {
   highlight[`${s.limb}-${s.side}`] = { at: now, color: COLORS[s.type] };
+  recorder?.addEvent(now, s);
   if (!session || session.paused) return;
   if (session.test && session.test.phase !== 'go') return;
   session.strikes.push({ ...s, at: sessionElapsed() });
@@ -580,6 +587,8 @@ function renderFrameHint(hasPose, now) {
   let text = '';
   if (!hasPose && now - lastPoseAt > 1200) text = 'Não estou te vendo. Fique de corpo inteiro no quadro.';
   else if (hasPose && !detector.legsVisible) text = 'Seus pés não aparecem: joelhadas, teep e chutes não serão contados. Afaste-se um pouco.';
+  else if (session && sessionElapsed() > 4000 && fps < 12)
+    text = `Seu aparelho está analisando poucos quadros (~${Math.round(fps)} por segundo) e alguns golpes podem não ser contados. Feche outros apps ou use o modelo Leve.`;
   el.frameHint.textContent = text;
   el.frameHint.hidden = !text || !session;
 }
@@ -638,7 +647,7 @@ function renderClock() {
 function renderDebug(hasPose) {
   el.debugOut.hidden = false;
   const rows = Object.entries(detector.live).map(([k, l]) =>
-    l ? `${k.padEnd(9)} ${l.state.padEnd(11)} vel ${l.speed.toFixed(2)} m/s  ext ${l.ext.toFixed(2)}  ângulo ${l.angle.toFixed(0)}°` : `${k.padEnd(9)} fora do quadro`,
+    l ? `${k.padEnd(9)} ${l.state.padEnd(7)} vel ${l.speed.toFixed(1).padStart(4)} T/s  alcance ${l.reach.toFixed(2)}  ângulo ${l.angle.toFixed(0)}°` : `${k.padEnd(9)} escondido ou fora do quadro`,
   );
   el.debugOut.textContent = `pose: ${hasPose ? 'sim' : 'não'}  ~${fps.toFixed(0)} fps\n${rows.join('\n')}`;
 }
@@ -731,9 +740,83 @@ function renderProgress() {
   );
 }
 
+// ---------- calibração ----------
+async function startCalibration() {
+  if (recorder) return;
+  unlockAudio();
+  if (!session) {
+    if (!(await startCamera())) return;
+    startSession({ mode: 'livre', save: false });
+  }
+  recorder = new Recorder({
+    model: el.model.value,
+    stance: el.stance.value,
+    sensitivity: Number(el.sensitivity.value),
+    width: el.video.videoWidth,
+    height: el.video.videoHeight,
+    userAgent: navigator.userAgent,
+  });
+  recorder.start(performance.now());
+  el.btnCalib.disabled = true;
+  el.stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function tickCalibration(now) {
+  const st = recorder.step(now);
+  if (st.done) {
+    calibFile = recorder.toFile();
+    recorder = null;
+    el.btnCalib.disabled = false;
+    el.bigText.hidden = true;
+    el.phase.hidden = true;
+    say('Pronto! Obrigada.');
+    endSession({ save: false, quiet: true });
+    el.calibDone.showModal();
+    return;
+  }
+  el.phase.hidden = false;
+  el.phase.className = 'phase warm';
+  el.phaseName.textContent = `Calibração · ${st.seg.text}`;
+  el.phaseTime.textContent = fmtTime(st.remaining * 1000);
+  if (st.changed) {
+    say(st.seg.say);
+    showBigText(st.seg.text);
+    setTimeout(() => {
+      if (recorder) el.bigText.hidden = true;
+    }, 1500);
+  }
+}
+
+async function saveCalibration() {
+  if (!calibFile) return;
+  try {
+    if (navigator.canShare?.({ files: [calibFile] })) {
+      await navigator.share({ files: [calibFile], title: 'Calibração Thai Girl' });
+      return;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+  }
+  const url = URL.createObjectURL(calibFile);
+  const a = Object.assign(document.createElement('a'), { href: url, download: calibFile.name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 // ---------- eventos ----------
 el.btnStart.addEventListener('click', onStartClick);
-el.btnEnd.addEventListener('click', () => endSession({ completed: false }));
+el.btnEnd.addEventListener('click', () => {
+  if (recorder) {
+    recorder = null;
+    el.btnCalib.disabled = false;
+  }
+  endSession({ completed: false });
+});
+el.btnCalib.addEventListener('click', startCalibration);
+el.calibSave.addEventListener('click', saveCalibration);
+el.calibClose.addEventListener('click', () => el.calibDone.close());
 el.btnPause.addEventListener('click', togglePause);
 el.fileVideo.addEventListener('change', () => {
   const f = el.fileVideo.files[0];

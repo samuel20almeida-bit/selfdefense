@@ -55,7 +55,7 @@
               <div id="placeholder" class="placeholder">
                 <p id="placeholderTitle" class="ph-title">Treino guiado</p>
                 <p id="placeholderText">Escolha o nível abaixo e toque em Começar.</p>
-                <p class="hint">Apoie o celular e fique a uns 2–3 metros, de corpo inteiro no quadro.</p>
+                <p class="hint">Apoie o celular e fique a uns 2–3 metros, de corpo inteiro no quadro e <strong>de lado ou a 45°</strong> para a câmera (não de frente).</p>
               </div>
             </div>
 
@@ -93,6 +93,10 @@
                 <label class="button file-btn">Analisar um vídeo gravado
                   <input id="fileVideo" type="file" accept="video/*" hidden />
                 </label>
+              </div>
+              <div class="calib">
+                <button id="btnCalib" type="button">Gravar calibração (45 s)</button>
+                <p class="hint">Golpes contados errado? Grave esta sequência guiada e envie o arquivo. Ele guarda só os pontos do corpo, sem nenhuma imagem.</p>
               </div>
               <pre id="debugOut" class="debug" hidden></pre>
             </details>
@@ -201,6 +205,13 @@
       <p id="sumDetail" class="sum-detail"></p>
       <ul id="sumAch" class="ach-new"></ul>
       <button id="sumClose" class="primary">Fechar</button>
+    </dialog>
+
+    <dialog id="calibDone" class="summary">
+      <h2>Calibração gravada</h2>
+      <p class="sum-detail">O arquivo tem só os pontos do corpo (nenhuma imagem). Salve e envie para quem cuida do app.</p>
+      <button id="calibSave" class="primary">Salvar arquivo</button>
+      <button id="calibClose" class="ghost" style="margin-top:8px">Fechar</button>
     </dialog>
 
     <script type="module" src="src/app.js"></script>
