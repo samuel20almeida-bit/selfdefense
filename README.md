@@ -5,6 +5,7 @@ App web de **Muay Thai para mulheres** que querem treinar em casa e se sentir ma
 ## O que o app faz
 
 - **Reconhece as oito armas do Muay Thai** pela câmera: jab, direto, gancho, uppercut, cotovelada, joelhada, teep e chute circular.
+- **Programa de 4 semanas para iniciantes**: 12 treinos (3 por semana) de 9 a 18 minutos. Cada um tem aquecimento, um **round técnico** lento com o golpe do dia, rounds com combinações que só usam golpes já ensinados, e alongamento. Os golpes entram aos poucos: guarda, jab, direto e teep na semana 1; joelhada na 2; gancho e cotovelada na 3; uppercut e chute circular baixo na 4. Os treinos são liberados em ordem, e o app sugere um dia de descanso entre eles.
 - **Treino guiado**: aquecimento, rounds com sino e descanso. A voz da treinadora chama combinações ("jab, direto, joelhada") e o app confere se você fez cada golpe na ordem certa. São três níveis: iniciante, intermediário e avançado.
 - **Treino livre**: conta os golpes e mostra golpes por minuto, contagem por tipo e por lado, e alerta de guarda baixa.
 - **Teste de 30 segundos**: quantos golpes você consegue? Bata o seu recorde.
@@ -41,7 +42,7 @@ Depois abra <http://localhost:8080>.
 npm test
 ```
 
-São 30 testes com movimentos sintéticos, sem câmera, vistos como por uma câmera a 45°. Eles cobrem cada um dos oito golpes, casos que **não** devem contar (passo, corpo se mexendo, movimento lento, pernas fora do quadro, braço escondido "copiando" o outro), o treino guiado (fases, combinações, pausa) e o progresso (XP, sequência de dias, conquistas).
+São 38 testes com movimentos sintéticos, sem câmera, vistos como por uma câmera a 45°. Eles cobrem cada um dos oito golpes, casos que **não** devem contar (passo, corpo se mexendo, movimento lento, pernas fora do quadro, braço escondido "copiando" o outro), o treino guiado (fases, combinações, pausa, sincronia com a voz), o programa (liberação em ordem, nenhum golpe cobrado antes de ser ensinado) e o progresso (XP, sequência de dias, conquistas).
 
 ## Calibração com movimentos reais
 
@@ -64,7 +65,8 @@ node tools/avaliar-calibracao.mjs calibracao/arquivo.json
 | `src/recorder.js` | Gravação de calibração (só pontos do corpo). |
 | `tools/avaliar-calibracao.mjs` | Roda o detector sobre um arquivo de calibração. |
 | `src/training.js` | Treino guiado: fases, combinações e conferência dos golpes. |
-| `src/content.js` | Níveis, combinações, aquecimento e fichas de técnica. |
+| `src/content.js` | Níveis, combinações, aquecimento, alongamento, fichas de técnica e o programa de 4 semanas. |
+| `src/program.js` | Regras do programa: próximo treino, liberação em ordem, descanso. |
 | `src/progress.js` | XP, níveis, sequência de dias e conquistas (salvos no `localStorage`). |
 | `src/audio.js` | Sino de round, bipes e voz em português (tudo gerado no navegador). |
 | `src/app.js` | Interface, câmera e MediaPipe Pose. |
@@ -74,7 +76,7 @@ A detecção de pose usa o [MediaPipe Pose Landmarker](https://ai.google.dev/edg
 
 ## Antes de divulgar
 
-- **Revisão técnica**: os textos de técnica são uma primeira versão e precisam ser revisados por uma professora ou professor de Muay Thai.
+- **Revisão técnica**: os textos de técnica e o programa de 4 semanas são uma primeira versão e precisam ser revisados por uma professora ou professor de Muay Thai.
 - **Calibração**: o detector foi ajustado com um vídeo real de sombra (boxe) filmado de lado com celular. Num vídeo de 39 s com 31 socos retos, ele acerta 28–29 retos com 3–6 detecções falsas, entre 15 e 30 quadros por segundo. Ganchos e uppercuts são menos precisos. **Cotovelada, joelhada, teep e chute ainda não foram testados com vídeo real**; para isso, grave calibrações com esses golpes.
 - Golpes vindos direto na direção da câmera são os mais difíceis de reconhecer. **Fique de lado ou a 45° da câmera.**
 - Abaixo de ~10 quadros por segundo (celulares mais simples), parte dos golpes não é contada. O app avisa quando isso acontece.

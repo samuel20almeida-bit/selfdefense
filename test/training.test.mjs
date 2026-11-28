@@ -114,3 +114,79 @@ test('progresso: sequência de dias', () => {
   p = addSession(p, { date: day(6), strikes: 10 }).progress;
   assert.equal(p.streak.count, 1);
 });
+
+// ---------- programa de 4 semanas ----------
+import { PROGRAM, PROGRAM_WEEKS, WARMUP, COOLDOWN } from '../src/content.js';
+import { planSeconds } from '../src/training.js';
+import { nextSession, sessionStatus, learnedUntil, trainedProgramToday } from '../src/program.js';
+
+test('programa: 4 semanas, 3 treinos por semana', () => {
+  assert.equal(PROGRAM.length, 12);
+  assert.equal(PROGRAM_WEEKS.length, 4);
+  for (const w of [1, 2, 3, 4]) assert.equal(PROGRAM.filter((s) => s.week === w).length, 3);
+  assert.equal(new Set(PROGRAM.map((s) => s.id)).size, 12);
+});
+
+test('programa: só cobra golpes que já foram ensinados', () => {
+  for (const s of PROGRAM) {
+    const learned = learnedUntil(s.id);
+    for (const t of [...s.drill, ...s.combos.flat()]) assert.ok(learned.has(t), `${s.id} usa "${t}" antes de ensinar`);
+  }
+  // e, no fim, ensina as oito armas
+  const all = learnedUntil(PROGRAM.at(-1).id);
+  for (const t of STRIKE_TYPES) assert.ok(all.has(t), `o programa não ensina ${t}`);
+});
+
+test('programa: duração cresce aos poucos (entre 8 e 20 min)', () => {
+  const mins = PROGRAM.map((s) =>
+    planSeconds(buildPlan(s, { warmupSec: WARMUP.seconds, cooldownSec: COOLDOWN.seconds, drill: s.drill })) / 60,
+  );
+  for (const m of mins) assert.ok(m >= 8 && m <= 20, `${m} min`);
+  for (let i = 1; i < mins.length; i++) assert.ok(mins[i] >= mins[i - 1], 'não pode ficar mais curto');
+});
+
+test('programa: treinos liberados em ordem, feitos podem ser repetidos', () => {
+  assert.equal(nextSession([]).id, 'p01');
+  assert.equal(sessionStatus('p01', []), 'proximo');
+  assert.equal(sessionStatus('p02', []), 'bloqueado');
+  assert.equal(sessionStatus('p01', ['p01']), 'feito');
+  assert.equal(nextSession(['p01']).id, 'p02');
+  assert.equal(nextSession(PROGRAM.map((s) => s.id)), null);
+});
+
+test('programa: treino com round técnico e alongamento', () => {
+  const s = PROGRAM[0];
+  const plan = buildPlan(s, { warmupSec: 90, warmupSteps: ['a'], cooldownSec: 90, cooldownSteps: ['b', 'c'], drill: s.drill });
+  assert.deepEqual(plan.map((p) => p.kind), ['aquecimento', 'round', 'descanso', 'round', 'descanso', 'round', 'alongamento']);
+  assert.ok(plan[1].technical);
+  const w = new Workout(plan, { combos: s.combos });
+  w.start(0);
+  const sig = advance(w, 0, planSeconds(plan) * 1000 + 200);
+  assert.deepEqual(sig.filter((x) => x.type === 'warmupStep').map((x) => x.text), ['a', 'b', 'c']);
+  // no round técnico só aparecem os golpes do dia, um de cada vez
+  assert.ok(sig.some((x) => x.type === 'callout'));
+  assert.ok(sig.some((x) => x.type === 'done'));
+  assert.equal(w.stats.roundsDone, 3);
+});
+
+test('programa: conclusão marca o treino, a semana 1 e as 4 semanas', () => {
+  let p = emptyProgress();
+  const week1 = PROGRAM.filter((s) => s.week === 1).map((s) => s.id);
+  PROGRAM.forEach((s, i) => {
+    p = addSession(p, {
+      date: new Date(2026, 10, 1 + i * 2, 19).getTime(),
+      strikes: 50,
+      completed: true,
+      programId: s.id,
+      programWeek: s.week,
+      programWeekIds: PROGRAM.filter((x) => x.week === s.week).map((x) => x.id),
+      programTotal: PROGRAM.length,
+    }).progress;
+    if (i === 2) assert.ok(p.achievements.includes('programa-semana-1'));
+  });
+  assert.deepEqual(p.program.done, PROGRAM.map((s) => s.id));
+  assert.ok(p.achievements.includes('programa-completo'));
+  assert.ok(week1.every((id) => p.program.done.includes(id)));
+  assert.ok(trainedProgramToday(p.sessions, new Date(2026, 10, 23, 21).getTime()));
+  assert.ok(!trainedProgramToday(p.sessions, new Date(2026, 10, 24, 21).getTime()));
+});

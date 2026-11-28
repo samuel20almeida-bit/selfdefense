@@ -2,15 +2,29 @@
 // combinações faladas e conferência dos golpes. Não mexe na tela nem no
 // áudio: recebe o tempo atual e devolve sinais para a interface tratar.
 
-export function buildPlan(level, { warmupSec = 0 } = {}) {
+// level: { rounds, roundSec, restSec, combos }
+// Opcional: aquecimento e alongamento com passos falados, e um "round
+// técnico" no começo, em ritmo lento, só com os golpes do dia (drill).
+export function buildPlan(
+  level,
+  { warmupSec = 0, warmupSteps, cooldownSec = 0, cooldownSteps, drill = null, drillSec = 90, drillRestSec = 45 } = {},
+) {
   const phases = [];
-  if (warmupSec > 0) phases.push({ kind: 'aquecimento', sec: warmupSec });
+  if (warmupSec > 0) phases.push({ kind: 'aquecimento', sec: warmupSec, steps: warmupSteps });
+  if (drill?.length) {
+    phases.push({ kind: 'round', label: 'Round técnico', sec: drillSec, combos: drill.map((t) => [t]), gapMs: 2200, technical: true });
+    phases.push({ kind: 'descanso', sec: drillRestSec });
+  }
   for (let i = 1; i <= level.rounds; i++) {
     phases.push({ kind: 'round', index: i, of: level.rounds, sec: level.roundSec });
     if (i < level.rounds) phases.push({ kind: 'descanso', sec: level.restSec });
   }
+  if (cooldownSec > 0) phases.push({ kind: 'alongamento', sec: cooldownSec, steps: cooldownSteps });
   return phases;
 }
+
+export const planSeconds = (plan) => plan.reduce((a, p) => a + p.sec, 0);
+const isStepPhase = (p) => p.kind === 'aquecimento' || p.kind === 'alongamento';
 
 // Tempo para completar uma combinação: 1,5 s + 1,1 s por golpe.
 export const comboWindowMs = (combo) => 1500 + 1100 * combo.length;
@@ -29,7 +43,7 @@ export class Workout {
     this.phaseIndex = -1;
     this.done = false;
     this.paused = false;
-    this.stats = { comboHits: 0, comboTotal: 0, roundStrikes: 0 };
+    this.stats = { comboHits: 0, comboTotal: 0, roundStrikes: 0, roundsDone: 0 };
   }
 
   get phase() {
@@ -70,16 +84,17 @@ export class Workout {
     const out = [];
     const remaining = this.remainingMs(now);
 
-    if (this.phase.kind === 'aquecimento') {
-      const per = (this.phase.sec * 1000) / Math.max(1, this.warmupSteps.length);
-      const step = Math.min(this.warmupSteps.length - 1, Math.floor((now - this.phaseStart) / per));
-      if (step > this.warmupStep) {
+    if (isStepPhase(this.phase)) {
+      const steps = this.phase.steps ?? this.warmupSteps;
+      const per = (this.phase.sec * 1000) / Math.max(1, steps.length);
+      const step = Math.min(steps.length - 1, Math.floor((now - this.phaseStart) / per));
+      if (steps.length && step > this.warmupStep) {
         this.warmupStep = step;
-        out.push({ type: 'warmupStep', text: this.warmupSteps[step], index: step });
+        out.push({ type: 'warmupStep', text: steps[step], index: step, phase: this.phase });
       }
     }
 
-    if (remaining <= 10000 && !this.warned && this.phase.kind !== 'aquecimento') {
+    if (remaining <= 10000 && !this.warned && !isStepPhase(this.phase) && !this.phase.technical) {
       this.warned = true;
       out.push({ type: 'tenSeconds', phase: this.phase });
     }
@@ -88,7 +103,7 @@ export class Workout {
       if (this.combo && now > this.combo.deadline) {
         out.push({ type: 'comboMissed', combo: this.combo });
         this.combo = null;
-        this.nextCalloutAt = now + GAP_MS;
+        this.nextCalloutAt = now + this._gap();
       }
       if (!this.combo && now >= this.nextCalloutAt) {
         const seq = this._pickCombo();
@@ -105,6 +120,7 @@ export class Workout {
     }
 
     if (remaining <= 0) {
+      if (this.phase.kind === 'round') this.stats.roundsDone++;
       if (this.phaseIndex + 1 < this.plan.length) {
         this._enterPhase(this.phaseIndex + 1, now);
         out.push({ type: 'phase', phase: this.phase });
@@ -135,7 +151,7 @@ export class Workout {
     if (c.index < c.seq.length) return { type: 'comboStep', combo: c };
     this.stats.comboHits++;
     this.combo = null;
-    this.nextCalloutAt = now + GAP_MS;
+    this.nextCalloutAt = now + this._gap();
     return { type: 'comboDone', combo: c };
   }
 
@@ -149,9 +165,14 @@ export class Workout {
     this.lastCombo = null;
   }
 
+  _gap() {
+    return this.phase?.gapMs ?? GAP_MS;
+  }
+
   _pickCombo() {
     // Evita repetir a mesma combinação duas vezes seguidas.
-    const options = this.combos.length > 1 ? this.combos.filter((c) => c !== this.lastCombo) : this.combos;
+    const all = this.phase?.combos ?? this.combos;
+    const options = all.length > 1 ? all.filter((c) => c !== this.lastCombo) : all;
     const seq = options[Math.min(options.length - 1, Math.floor(this.random() * options.length))];
     this.lastCombo = seq;
     return seq;

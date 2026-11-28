@@ -20,6 +20,8 @@ export const ACHIEVEMENTS = [
   { id: 'sequencia-3', name: 'Constância', desc: 'Treinou 3 dias seguidos.' },
   { id: 'sequencia-7', name: 'Uma semana inteira', desc: 'Treinou 7 dias seguidos.' },
   { id: 'treino-completo', name: 'Até o último round', desc: 'Concluiu um treino guiado inteiro.' },
+  { id: 'programa-semana-1', name: 'Primeira semana', desc: 'Concluiu a semana 1 do programa.' },
+  { id: 'programa-completo', name: '4 semanas', desc: 'Concluiu o programa para iniciantes.' },
 ];
 
 export function emptyProgress() {
@@ -31,6 +33,7 @@ export function emptyProgress() {
     streak: { count: 0, lastDay: null },
     best30: 0,
     achievements: [],
+    program: { done: [] }, // ids dos treinos do programa concluídos
   };
 }
 
@@ -60,7 +63,7 @@ function daysBetween(a, b) {
 }
 
 export function sessionXp(s) {
-  return s.strikes + 30 * (s.roundsDone ?? 0) + 15 * (s.comboHits ?? 0) + (s.completed ? 100 : 0) + 20;
+  return s.strikes + 30 * (s.roundsDone ?? 0) + 15 * (s.comboHits ?? 0) + (s.completed ? 100 : 0) + (s.programId && s.completed ? 50 : 0) + 20;
 }
 
 // Registra um treino. Devolve o novo progresso e as conquistas desbloqueadas.
@@ -96,6 +99,13 @@ export function addSession(progress, session) {
   if (p.streak.count >= 3) unlock('sequencia-3');
   if (p.streak.count >= 7) unlock('sequencia-7');
   if (session.completed) unlock('treino-completo');
+  if (session.programId && session.completed) {
+    p.program ??= { done: [] };
+    if (!p.program.done.includes(session.programId)) p.program.done.push(session.programId);
+    const weekIds = session.programWeekIds ?? [];
+    if (session.programWeek === 1 && weekIds.length && weekIds.every((id) => p.program.done.includes(id))) unlock('programa-semana-1');
+    if (session.programTotal && p.program.done.length >= session.programTotal) unlock('programa-completo');
+  }
   return { progress: p, unlocked, xp };
 }
 
@@ -109,7 +119,11 @@ export function currentStreak(progress, now = Date.now()) {
 export function loadProgress() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...emptyProgress(), ...JSON.parse(raw) };
+    if (raw) {
+      const p = { ...emptyProgress(), ...JSON.parse(raw) };
+      p.program ??= { done: [] };
+      return p;
+    }
   } catch {
     // armazenamento indisponível (aba privativa etc.)
   }

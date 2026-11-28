@@ -1,6 +1,7 @@
 import { StrikeDetector, STRIKES, STRIKE_TYPES } from './strikes.js';
-import { LEVELS, WARMUP, TECHNIQUES, SAFETY_NOTE } from './content.js';
-import { buildPlan, Workout } from './training.js';
+import { LEVELS, WARMUP, COOLDOWN, TECHNIQUES, SAFETY_NOTE, PROGRAM } from './content.js';
+import { buildPlan, planSeconds, Workout } from './training.js';
+import { nextSession, sessionStatus, weekInfo, weekIds, dayInWeek, trainedProgramToday } from './program.js';
 import {
   ACHIEVEMENTS,
   addSession,
@@ -38,11 +39,13 @@ const LIMB_POINTS = {
   'leg-right': [24, 26, 28],
 };
 const MODE_TEXT = {
+  programa: ['Programa de 4 semanas', 'Seu próximo treino está logo abaixo. Toque em Começar.'],
   guiado: ['Treino guiado', 'Escolha o nível abaixo e toque em Começar.'],
   livre: ['Treino livre', 'Treine no seu ritmo. O app conta e reconhece cada golpe.'],
   teste: ['Teste de 30 segundos', 'Quantos golpes você consegue em 30 segundos? Bata o seu recorde.'],
 };
-const MODE_LABEL = { guiado: 'Guiado', livre: 'Livre', teste: 'Teste 30s' };
+const MODE_LABEL = { programa: 'Programa', guiado: 'Guiado', livre: 'Livre', teste: 'Teste 30s' };
+const usesWorkout = (m) => m === 'guiado' || m === 'programa';
 const TEST_SEC = 30;
 const PRAISE = ['Isso!', 'Boa!', 'Muito bem!', 'Perfeito!', 'Mandou bem!'];
 
@@ -61,7 +64,8 @@ let lastVideoTime = -1;
 let lastPoseAt = 0;
 let fps = 0;
 let lastFrameAt = 0;
-let mode = 'guiado';
+let mode = 'programa';
+let programId = null; // treino do programa selecionado
 let levelId = LEVELS[0].id;
 let session = null;
 let wakeLock = null;
@@ -115,7 +119,92 @@ function renderModeSetup() {
   el.placeholderText.textContent = text;
   el.levelPicker.hidden = mode !== 'guiado';
   el.warmupRow.hidden = mode !== 'guiado';
-  el.comboStats.hidden = mode !== 'guiado';
+  el.programPanel.hidden = mode !== 'programa';
+  el.comboStats.hidden = !usesWorkout(mode);
+  if (mode === 'programa') renderProgram();
+}
+
+// ---------- programa de 4 semanas ----------
+const programDone = () => progress.program?.done ?? [];
+const programPlan = (ps) =>
+  buildPlan(ps, {
+    warmupSec: WARMUP.seconds,
+    warmupSteps: WARMUP.steps,
+    cooldownSec: COOLDOWN.seconds,
+    cooldownSteps: COOLDOWN.steps,
+    drill: ps.drill,
+  });
+const techName = (id) => TECHNIQUES.find((t) => t.id === id)?.name ?? id;
+
+function renderProgram() {
+  const done = programDone();
+  if (!programId || sessionStatus(programId, done) === 'bloqueado') programId = (nextSession(done) ?? PROGRAM[PROGRAM.length - 1]).id;
+  const ps = PROGRAM.find((p) => p.id === programId);
+  const n = PROGRAM.indexOf(ps) + 1;
+  const wk = weekInfo(ps.week);
+  const finished = done.length >= PROGRAM.length;
+
+  el.progWeek.textContent = finished ? 'Programa concluído! 🏅' : `Semana ${ps.week} de 4 · ${wk.title}`;
+  el.progCount.textContent = `${done.length} de ${PROGRAM.length} treinos`;
+  el.progBar.style.width = `${(done.length / PROGRAM.length) * 100}%`;
+
+  const status = sessionStatus(ps.id, done);
+  el.progCardTag.textContent = status === 'feito' ? `Treino ${n} · já feito, pode repetir` : `Treino ${n} · semana ${ps.week}, dia ${dayInWeek(ps)} de 3`;
+  el.progCardTitle.textContent = ps.title;
+  const mins = Math.round(planSeconds(programPlan(ps)) / 60);
+  el.progCardMeta.textContent = `~${mins} min · ${ps.rounds} rounds de ${fmtElapsed(ps.roundSec * 1000)} + round técnico`;
+  el.progCardTip.textContent = ps.tip;
+  el.progCardLearn.replaceChildren(
+    ...(ps.learn.length ? ps.learn : ps.drill).map((id) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = `${ps.learn.length ? 'Novo: ' : 'Foco: '}${techName(id)} ›`;
+      b.addEventListener('click', () => openTechnique(id));
+      return b;
+    }),
+  );
+  el.progRest.hidden = !(status === 'proximo' && trainedProgramToday(progress.sessions));
+
+  // lista dos 12 treinos, por semana
+  el.progList.replaceChildren(
+    ...[1, 2, 3, 4].map((w) => {
+      const block = document.createElement('div');
+      block.className = 'prog-week-block';
+      const info = weekInfo(w);
+      block.innerHTML = '<h4></h4><p></p>';
+      block.querySelector('h4').textContent = `Semana ${w} · ${info.title}`;
+      block.querySelector('p').textContent = info.goal;
+      for (const id of weekIds(w)) {
+        const item = PROGRAM.find((p) => p.id === id);
+        const st = sessionStatus(id, done);
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `prog-item${id === programId ? ' selected' : ''}`;
+        b.setAttribute('aria-disabled', st === 'bloqueado' ? 'true' : 'false');
+        b.innerHTML = '<span class="mark"></span><span class="name"></span><span class="dur"></span>';
+        b.querySelector('.mark').textContent = st === 'feito' ? '✓' : st === 'proximo' ? '▶' : '🔒';
+        b.querySelector('.name').textContent = `${PROGRAM.indexOf(item) + 1}. ${item.title}`;
+        b.querySelector('.dur').textContent = `~${Math.round(planSeconds(programPlan(item)) / 60)} min`;
+        b.addEventListener('click', () => {
+          if (st === 'bloqueado') return;
+          programId = id;
+          renderProgram();
+          el.progCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+        block.append(b);
+      }
+      return block;
+    }),
+  );
+}
+
+function openTechnique(id) {
+  document.querySelector('.tab[data-view="tecnicas"]').click();
+  const d = document.getElementById(`tech-${id}`);
+  if (d) {
+    d.open = true;
+    d.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 
 function renderLevels() {
@@ -242,8 +331,8 @@ function startSession({ mode: m, save }) {
     elapsedMs: 0,
     runningSince: now,
     paused: false,
-    roundsDone: 0,
     workout: null,
+    program: null,
     test: null,
   };
   detector.reset();
@@ -251,7 +340,12 @@ function startSession({ mode: m, save }) {
   setRunningUi(true);
   el.stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
   requestWakeLock();
-  if (m === 'guiado') {
+  if (m === 'programa') {
+    const ps = PROGRAM.find((p) => p.id === programId);
+    session.program = ps;
+    session.workout = new Workout(programPlan(ps), { combos: ps.combos, warmupSteps: WARMUP.steps });
+    handleSignals(session.workout.start(now));
+  } else if (m === 'guiado') {
     const l = level();
     const plan = buildPlan(l, { warmupSec: el.warmup.checked ? WARMUP.seconds : 0 });
     session.workout = new Workout(plan, { combos: l.combos, warmupSteps: WARMUP.steps });
@@ -313,10 +407,17 @@ function endSession({ completed = false, save = session?.save, quiet = false } =
     counts,
     comboHits: s.workout?.stats.comboHits ?? 0,
     comboTotal: s.workout?.stats.comboTotal ?? 0,
-    roundsDone: s.roundsDone,
+    roundsDone: s.workout?.stats.roundsDone ?? 0,
     completed,
     test30: s.test ? s.test.count : null,
   };
+  if (s.program) {
+    record.programId = s.program.id;
+    record.programWeek = s.program.week;
+    record.programWeekIds = weekIds(s.program.week);
+    record.programTotal = PROGRAM.length;
+    record.programTitle = s.program.title;
+  }
   const prevBest = progress.best30;
   let xp = 0;
   let unlocked = [];
@@ -327,16 +428,21 @@ function endSession({ completed = false, save = session?.save, quiet = false } =
     unlocked = r.unlocked;
     saveProgress(progress);
   }
+  if (s.program && completed) {
+    programId = null; // vai para o próximo treino
+    renderProgram();
+  }
   if (!quiet && (record.strikes > 0 || completed || s.test)) showSummary(record, { xp, unlocked, prevBest, saved: save });
 }
 
 function setRunningUi(on) {
   el.btnStart.hidden = on;
   el.btnEnd.hidden = !on;
-  el.btnPause.hidden = !(on && session?.mode === 'guiado');
+  el.btnPause.hidden = !(on && usesWorkout(session?.mode));
   el.btnPause.textContent = 'Pausar';
   el.levelPicker.hidden = on || mode !== 'guiado';
   el.warmupRow.hidden = on || mode !== 'guiado';
+  el.programPanel.hidden = on || mode !== 'programa';
   document.querySelectorAll('.mode').forEach((b) => (b.disabled = on));
 }
 
@@ -430,7 +536,7 @@ function handleSignals(signals) {
         onPhase(sig.phase);
         break;
       case 'warmupStep':
-        showBigText(sig.text.replace(/^Aquecimento\. /, ''));
+        showBigText(sig.text.replace(/^(Aquecimento|Alongamento)\. /, ''));
         say(sig.text);
         break;
       case 'tenSeconds':
@@ -449,7 +555,6 @@ function handleSignals(signals) {
         renderCombo(sig.combo, { missed: true });
         break;
       case 'done':
-        session.roundsDone++;
         bell(3);
         say('Treino concluído! Parabéns!');
         endSession({ completed: true });
@@ -470,17 +575,25 @@ function sayCombo(combo) {
 
 function onPhase(phase) {
   el.phase.hidden = false;
-  el.phase.className = `phase ${phase.kind === 'descanso' ? 'rest' : phase.kind === 'aquecimento' ? 'warm' : ''}`;
+  el.phase.className = `phase ${phase.kind === 'descanso' || phase.kind === 'alongamento' ? 'rest' : phase.kind === 'aquecimento' ? 'warm' : ''}`;
   el.combo.hidden = true;
   if (phase.kind === 'aquecimento') {
-    el.phaseName.textContent = 'Aquecimento';
+    el.phaseName.textContent = session.program ? `Aquecimento · ${session.program.title}` : 'Aquecimento';
+  } else if (phase.kind === 'alongamento') {
+    el.phaseName.textContent = 'Alongamento';
+    bell(2);
+  } else if (phase.kind === 'round' && phase.technical) {
+    el.phaseName.textContent = phase.label;
+    el.bigText.hidden = true;
+    bell(1);
+    const names = phase.combos.map(([t]) => STRIKES[t].name).join(' e ');
+    say(`Round técnico: ${names}. Devagar, capriche na técnica.`, { interrupt: false });
   } else if (phase.kind === 'round') {
     el.phaseName.textContent = `Round ${phase.index} de ${phase.of}`;
     el.bigText.hidden = true;
     bell(1);
     say(phase.index === 1 ? 'Round 1. Guarda alta. Vamos!' : `Round ${phase.index}. Vamos!`, { interrupt: false });
   } else {
-    session.roundsDone++;
     el.phaseName.textContent = 'Descanso';
     showBigText('Respire fundo e solte os braços');
     bell(2);
@@ -665,16 +778,28 @@ function renderDebug(hasPose) {
 // ---------- resumo ----------
 function showSummary(r, { xp, unlocked, prevBest, saved }) {
   el.sumTitle.textContent =
-    r.test30 != null ? (r.test30 > prevBest && saved ? 'Novo recorde!' : 'Teste concluído') : r.completed ? 'Treino concluído!' : 'Bom treino!';
+    r.test30 != null
+      ? r.test30 > prevBest && saved
+        ? 'Novo recorde!'
+        : 'Teste concluído'
+      : r.programId && r.completed
+        ? `Treino ${PROGRAM.findIndex((p) => p.id === r.programId) + 1} de ${PROGRAM.length} concluído!`
+        : r.completed
+          ? 'Treino concluído!'
+          : 'Bom treino!';
   el.sumStrikes.textContent = r.strikes;
   el.sumTime.textContent = fmtElapsed(r.durationMs);
   el.sumXp.textContent = saved ? `+${xp}` : '—';
   const parts = [];
-  if (r.mode === 'guiado') parts.push(`Combinações certas: ${r.comboHits} de ${r.comboTotal}. Rounds: ${r.roundsDone}.`);
+  if (usesWorkout(r.mode)) parts.push(`Combinações certas: ${r.comboHits} de ${r.comboTotal}. Rounds: ${r.roundsDone}.`);
   if (r.test30 != null) parts.push(`${r.test30} golpes em 30 segundos. Seu recorde: ${Math.max(prevBest, saved ? r.test30 : 0)}.`);
   const top = Object.entries(r.counts).sort((a, b) => b[1] - a[1])[0];
   if (top) parts.push(`Golpe mais usado: ${STRIKES[top[0]].name} (${top[1]}).`);
   if (!saved) parts.push('Análise de vídeo: não conta para o seu progresso.');
+  if (r.programId && r.completed) {
+    const nx = nextSession(programDone());
+    parts.push(nx ? `Próximo: “${nx.title}”. Descanse um dia antes, se puder.` : 'Você concluiu as 4 semanas! Faça o teste de 30 segundos e veja quanto evoluiu.');
+  }
   el.sumDetail.textContent = parts.join(' ');
   el.sumAch.replaceChildren(
     ...unlocked.map((a) => {
@@ -693,6 +818,7 @@ function renderTechniques() {
   for (const t of TECHNIQUES) {
     const d = document.createElement('details');
     d.className = 'tech';
+    d.id = `tech-${t.id}`;
     d.innerHTML = `
       <summary>
         <span class="dot" style="background:${COLORS[t.id]}"></span>
@@ -724,6 +850,8 @@ function renderProgress() {
   el.pTotal.textContent = progress.totalStrikes.toLocaleString('pt-BR');
   el.pSessions.textContent = progress.sessions.length;
   el.pBest.textContent = progress.best30;
+  el.pProg.textContent = `${programDone().length} de ${PROGRAM.length}`;
+  el.pProgBar.style.width = `${(programDone().length / PROGRAM.length) * 100}%`;
   el.achList.replaceChildren(
     ...ACHIEVEMENTS.map((a) => {
       const li = document.createElement('li');
@@ -853,7 +981,9 @@ el.btnClear.addEventListener('click', () => {
   if (!confirm('Apagar todo o seu progresso neste aparelho? Isso não pode ser desfeito.')) return;
   clearProgress();
   progress = loadProgress();
+  programId = null;
   renderProgress();
+  renderProgram();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && session?.workout && !session.paused) togglePause();

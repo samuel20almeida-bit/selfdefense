@@ -1,6 +1,6 @@
 // Service worker: guarda o app e o detector no aparelho para abrir rápido
 // e funcionar sem internet depois do primeiro uso.
-const VERSION = 'thaigirl-v3';
+const VERSION = 'thaigirl-v4';
 const SHELL = [
   './',
   'index.html',
@@ -13,6 +13,7 @@ const SHELL = [
   'src/progress.js',
   'src/audio.js',
   'src/recorder.js',
+  'src/program.js',
   'icons/icon.svg',
   'icons/icon-192.png',
 ];

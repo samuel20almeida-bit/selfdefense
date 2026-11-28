@@ -36,9 +36,10 @@
         <div class="layout">
           <div class="stage-col">
             <div class="modes" role="tablist" aria-label="Modo de treino">
-              <button class="mode active" data-mode="guiado" role="tab">Guiado</button>
+              <button class="mode active" data-mode="programa" role="tab">Programa</button>
+              <button class="mode" data-mode="guiado" role="tab">Guiado</button>
               <button class="mode" data-mode="livre" role="tab">Livre</button>
-              <button class="mode" data-mode="teste" role="tab">Teste 30s</button>
+              <button class="mode" data-mode="teste" role="tab">Teste</button>
             </div>
 
             <div id="stage" class="stage mirrored">
@@ -53,8 +54,8 @@
               <div id="combo" class="combo" hidden></div>
               <div id="frameHint" class="frame-hint" hidden></div>
               <div id="placeholder" class="placeholder">
-                <p id="placeholderTitle" class="ph-title">Treino guiado</p>
-                <p id="placeholderText">Escolha o nível abaixo e toque em Começar.</p>
+                <p id="placeholderTitle" class="ph-title">Programa de 4 semanas</p>
+                <p id="placeholderText">Seu próximo treino está logo abaixo.</p>
                 <p class="hint">Apoie o celular e fique a uns 2–3 metros, de corpo inteiro no quadro e <strong>de lado ou a 45°</strong> para a câmera (não de frente).</p>
               </div>
             </div>
@@ -63,6 +64,28 @@
               <button id="btnStart" class="primary" disabled>Começar</button>
               <button id="btnPause" hidden>Pausar</button>
               <button id="btnEnd" hidden>Encerrar</button>
+            </div>
+
+            <div id="programPanel" class="program">
+              <div class="prog-head">
+                <div>
+                  <span id="progWeek" class="prog-week"></span>
+                  <span id="progCount" class="lbl"></span>
+                </div>
+                <div class="meter"><div id="progBar" class="meter-fill"></div></div>
+              </div>
+              <article id="progCard" class="prog-card">
+                <span id="progCardTag" class="prog-tag"></span>
+                <h3 id="progCardTitle"></h3>
+                <p id="progCardMeta" class="lbl"></p>
+                <div id="progCardLearn" class="learn"></div>
+                <p class="prog-tip"><strong>Dica do dia:</strong> <span id="progCardTip"></span></p>
+                <p id="progRest" class="prog-rest" hidden>Você já treinou hoje. Descansar faz parte: o corpo fica mais forte entre um treino e outro. Se quiser, pode fazer mesmo assim.</p>
+              </article>
+              <details class="prog-all">
+                <summary>Ver os 12 treinos</summary>
+                <div id="progList"></div>
+              </details>
             </div>
 
             <div id="levelPicker" class="levels"></div>
@@ -150,6 +173,11 @@
             <div><span id="pTotal" class="num">0</span><span class="lbl">golpes no total</span></div>
             <div><span id="pSessions" class="num">0</span><span class="lbl">treinos</span></div>
             <div><span id="pBest" class="num">0</span><span class="lbl">recorde no teste 30s</span></div>
+          </div>
+          <h2>Programa de 4 semanas</h2>
+          <div class="prog-summary">
+            <div><span id="pProg" class="num small">0 de 12</span><span class="lbl">treinos concluídos</span></div>
+            <div class="meter"><div id="pProgBar" class="meter-fill"></div></div>
           </div>
           <h2>Conquistas</h2>
           <ul id="achList" class="ach-list"></ul>
