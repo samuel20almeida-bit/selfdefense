@@ -72,17 +72,33 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   speechSynthesis.addEventListener?.('voiceschanged', pickVoice);
 }
 
-export function speak(text, { interrupt = true, rate = 1.1 } = {}) {
-  if (!('speechSynthesis' in window)) return;
+let current = null; // referência mantida para o iOS não descartar a fala antes do fim
+
+// onEnd é chamado quando a fala termina (ou não pode acontecer).
+export function speak(text, { interrupt = true, rate = 1.1, onEnd } = {}) {
+  if (!('speechSynthesis' in window)) {
+    onEnd?.();
+    return;
+  }
   try {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'pt-BR';
     u.rate = rate;
     if (voice) u.voice = voice;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (current === u) current = null;
+      onEnd?.();
+    };
+    u.onend = finish;
+    u.onerror = finish;
     if (interrupt) speechSynthesis.cancel();
+    current = u;
     speechSynthesis.speak(u);
   } catch {
-    // ignora
+    onEnd?.();
   }
 }
 

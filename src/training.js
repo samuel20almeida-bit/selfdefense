@@ -14,6 +14,9 @@ export function buildPlan(level, { warmupSec = 0 } = {}) {
 
 // Tempo para completar uma combinação: 1,5 s + 1,1 s por golpe.
 export const comboWindowMs = (combo) => 1500 + 1100 * combo.length;
+// Estimativa de quanto a voz leva para falar a combinação (inclui o atraso
+// para começar a falar no celular). Usada até a voz avisar que terminou.
+export const speechEstimateMs = (combo) => 900 + 550 * combo.length;
 const GAP_MS = 1200; // pausa entre uma combinação e a próxima
 const FIRST_CALLOUT_MS = 2000;
 
@@ -90,7 +93,9 @@ export class Workout {
       if (!this.combo && now >= this.nextCalloutAt) {
         const seq = this._pickCombo();
         if (remaining > comboWindowMs(seq) * 0.6) {
-          this.combo = { seq, index: 0, deadline: now + comboWindowMs(seq) };
+          // O tempo para fazer a combinação só começa quando a voz termina de
+          // falar (armCombo). Até lá vale uma estimativa da duração da fala.
+          this.combo = { seq, index: 0, deadline: now + speechEstimateMs(seq) + comboWindowMs(seq), armed: false };
           this.stats.comboTotal++;
           out.push({ type: 'callout', combo: this.combo });
         } else {
@@ -110,6 +115,13 @@ export class Workout {
       }
     }
     return out;
+  }
+
+  // A voz terminou de falar a combinação: o tempo para executá-la começa agora.
+  armCombo(combo, now) {
+    if (this.combo !== combo || combo.armed) return;
+    combo.armed = true;
+    combo.deadline = (this.paused ? this.pausedAt : now) + comboWindowMs(combo.seq);
   }
 
   // Recebe um golpe detectado. Devolve o progresso da combinação, se houver.

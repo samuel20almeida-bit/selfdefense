@@ -442,7 +442,7 @@ function handleSignals(signals) {
         break;
       case 'callout':
         renderCombo(sig.combo);
-        say(sig.combo.seq.map((t) => STRIKES[t].name).join(', '), { rate: 1.2 });
+        sayCombo(sig.combo);
         renderStats();
         break;
       case 'comboMissed':
@@ -456,6 +456,16 @@ function handleSignals(signals) {
         return;
     }
   }
+}
+
+// Fala a combinação; o tempo para executá-la começa quando a voz termina.
+function sayCombo(combo) {
+  const arm = () => session?.workout?.armCombo(combo, performance.now());
+  if (!el.voice.checked) {
+    arm();
+    return;
+  }
+  speak(combo.seq.map((t) => STRIKES[t].name).join(', '), { rate: 1.2, onEnd: arm });
 }
 
 function onPhase(phase) {

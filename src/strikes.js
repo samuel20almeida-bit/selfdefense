@@ -55,7 +55,7 @@ export const DEFAULTS = {
   trackVisibility: 0.3, // abaixo disso o membro deixa de ser acompanhado
   edgeMargin: 0.02, // fração da imagem: ponto colado na borda não é confiável
   smoothingSec: 0.03,
-  holdMs: 160, // espera antes de confirmar, para comparar com o outro membro
+  holdMs: 60, // espera antes de confirmar, para comparar com o outro membro
   conflictMs: 170, // golpes de membros opostos mais próximos que isso disputam
   debounceMs: 220, // mesmo membro: intervalo mínimo entre golpes
   arm: {

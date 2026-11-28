@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPlan, Workout, comboWindowMs } from '../src/training.js';
+import { buildPlan, Workout, comboWindowMs, speechEstimateMs } from '../src/training.js';
 import { LEVELS, TECHNIQUES } from '../src/content.js';
 import { STRIKE_TYPES } from '../src/strikes.js';
 import { addSession, emptyProgress, rankFor, currentStreak } from '../src/progress.js';
@@ -50,9 +50,30 @@ test('golpe errado não avança a combinação', () => {
 test('combinação não feita a tempo é perdida', () => {
   const w = new Workout(buildPlan(level), { combos: [['jab', 'direto']] });
   w.start(0);
-  const sig = advance(w, 0, 2000 + comboWindowMs(['jab', 'direto']) + 200);
+  const sig = advance(w, 0, 2000 + speechEstimateMs(['jab', 'direto']) + comboWindowMs(['jab', 'direto']) + 200);
   assert.ok(sig.some((s) => s.type === 'comboMissed'));
   assert.equal(w.stats.comboHits, 0);
+});
+
+test('o tempo da combinação começa quando a voz termina de falar', () => {
+  const w = new Workout(buildPlan(level), { combos: [['jab', 'direto']] });
+  w.start(0);
+  advance(w, 0, 2000);
+  const combo = w.combo;
+  // A voz demorou 4 s para terminar (atraso do celular + fala).
+  advance(w, 2100, 6000);
+  assert.equal(w.combo, combo, 'não pode perder a combinação enquanto a voz fala');
+  w.armCombo(combo, 6000);
+  assert.equal(w.onStrike({ type: 'jab' }, 6000 + comboWindowMs(combo.seq) - 600).type, 'comboStep');
+  assert.equal(w.onStrike({ type: 'direto' }, 6000 + comboWindowMs(combo.seq) - 300).type, 'comboDone');
+});
+
+test('golpes feitos enquanto a voz ainda fala também valem', () => {
+  const w = new Workout(buildPlan(level), { combos: [['jab', 'direto']] });
+  w.start(0);
+  advance(w, 0, 2000);
+  assert.equal(w.onStrike({ type: 'jab' }, 2600).type, 'comboStep');
+  assert.equal(w.onStrike({ type: 'direto' }, 3000).type, 'comboDone');
 });
 
 test('pausa congela o tempo', () => {
