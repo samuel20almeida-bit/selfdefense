@@ -3,99 +3,205 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Contador de Golpes</title>
-    <meta name="description" content="Conta e classifica golpes de boxe pela câmera, direto no navegador." />
-    <meta name="theme-color" content="#0f1115" />
+    <title>Thai Girl</title>
+    <meta name="description" content="Treine Muay Thai em casa com a câmera do celular e ganhe confiança no dia a dia." />
+    <meta name="theme-color" content="#120c18" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Thai Girl" />
     <link rel="stylesheet" href="src/style.css" />
   </head>
   <body>
     <header class="topbar">
-      <h1>Contador de Golpes</h1>
-      <span id="status" class="status">Carregando modelo…</span>
+      <div class="brand">
+        <img src="icons/icon.svg" alt="" width="32" height="32" />
+        <span>Thai Girl</span>
+      </div>
+      <span id="status" class="status">Carregando…</span>
     </header>
 
-    <main class="layout">
-      <section class="stage-wrap">
-        <div id="stage" class="stage mirrored">
-          <video id="video" playsinline muted></video>
-          <canvas id="overlay"></canvas>
-          <div id="flash" class="flash" aria-live="polite"></div>
-          <div id="callout" class="callout" hidden></div>
-          <div id="placeholder" class="placeholder">
-            <p>Fique a uns 2 metros da câmera, com o tronco e os braços inteiros no quadro.</p>
-            <p class="hint">De frente ou levemente de lado (uns 45°) funciona melhor.</p>
-          </div>
-        </div>
+    <nav class="tabs" aria-label="Seções">
+      <button class="tab active" data-view="treinar"><span aria-hidden="true">🥊</span>Treinar</button>
+      <button class="tab" data-view="tecnicas"><span aria-hidden="true">📖</span>Técnicas</button>
+      <button class="tab" data-view="progresso"><span aria-hidden="true">⭐</span>Progresso</button>
+      <button class="tab" data-view="ajuda"><span aria-hidden="true">🤍</span>Ajuda</button>
+    </nav>
 
-        <div class="controls">
-          <button id="btnCamera" class="primary" disabled>Iniciar câmera</button>
-          <label class="button" id="lblVideo">
-            Usar vídeo
-            <input id="fileVideo" type="file" accept="video/*" hidden />
-          </label>
-          <button id="btnStop" disabled>Parar</button>
-          <button id="btnReset">Zerar</button>
-        </div>
+    <main>
+      <!-- ================= TREINAR ================= -->
+      <section id="view-treinar" class="view active">
+        <div class="layout">
+          <div class="stage-col">
+            <div class="modes" role="tablist" aria-label="Modo de treino">
+              <button class="mode active" data-mode="guiado" role="tab">Guiado</button>
+              <button class="mode" data-mode="livre" role="tab">Livre</button>
+              <button class="mode" data-mode="teste" role="tab">Teste 30s</button>
+            </div>
 
-        <details class="settings">
-          <summary>Ajustes</summary>
-          <div class="grid">
-            <label>Base
-              <select id="stance">
-                <option value="ortodoxa">Ortodoxa (esquerda na frente)</option>
-                <option value="canhota">Canhota (direita na frente)</option>
-              </select>
-            </label>
-            <label>Sensibilidade <output id="sensOut">1.0</output>
-              <input id="sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" />
-            </label>
-            <label>Modelo
-              <select id="model">
-                <option value="lite">Leve (celular)</option>
-                <option value="full">Completo (mais preciso)</option>
-              </select>
-            </label>
-            <label class="check"><input id="mirror" type="checkbox" checked /> Espelhar imagem</label>
-            <label class="check"><input id="sound" type="checkbox" checked /> Som a cada golpe</label>
-            <label class="check"><input id="debug" type="checkbox" /> Mostrar dados técnicos</label>
+            <div id="stage" class="stage mirrored">
+              <video id="video" playsinline muted></video>
+              <canvas id="overlay"></canvas>
+              <div id="phase" class="phase" hidden>
+                <span id="phaseName"></span>
+                <span id="phaseTime" class="phase-time"></span>
+              </div>
+              <div id="flash" class="flash" aria-live="polite"></div>
+              <div id="bigText" class="big-text" hidden></div>
+              <div id="combo" class="combo" hidden></div>
+              <div id="frameHint" class="frame-hint" hidden></div>
+              <div id="placeholder" class="placeholder">
+                <p id="placeholderTitle" class="ph-title">Treino guiado</p>
+                <p id="placeholderText">Escolha o nível abaixo e toque em Começar.</p>
+                <p class="hint">Apoie o celular e fique a uns 2–3 metros, de corpo inteiro no quadro.</p>
+              </div>
+            </div>
+
+            <div class="controls">
+              <button id="btnStart" class="primary" disabled>Começar</button>
+              <button id="btnPause" hidden>Pausar</button>
+              <button id="btnEnd" hidden>Encerrar</button>
+            </div>
+
+            <div id="levelPicker" class="levels"></div>
+            <label id="warmupRow" class="check-row"><input id="warmup" type="checkbox" checked /> Incluir aquecimento (1min30)</label>
+
+            <details class="settings">
+              <summary>Ajustes</summary>
+              <div class="grid">
+                <label>Base
+                  <select id="stance">
+                    <option value="ortodoxa">Ortodoxa (esquerda na frente)</option>
+                    <option value="canhota">Canhota (direita na frente)</option>
+                  </select>
+                </label>
+                <label>Sensibilidade <output id="sensOut">1.0</output>
+                  <input id="sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" />
+                </label>
+                <label>Modelo de detecção
+                  <select id="model">
+                    <option value="lite">Leve (mais rápido)</option>
+                    <option value="full">Completo (mais preciso)</option>
+                  </select>
+                </label>
+                <label class="check"><input id="voice" type="checkbox" checked /> Voz da treinadora</label>
+                <label class="check"><input id="sound" type="checkbox" checked /> Som a cada golpe</label>
+                <label class="check"><input id="mirror" type="checkbox" checked /> Espelhar imagem</label>
+                <label class="check"><input id="debug" type="checkbox" /> Mostrar dados técnicos</label>
+                <label class="button file-btn">Analisar um vídeo gravado
+                  <input id="fileVideo" type="file" accept="video/*" hidden />
+                </label>
+              </div>
+              <pre id="debugOut" class="debug" hidden></pre>
+            </details>
           </div>
-          <pre id="debugOut" class="debug" hidden></pre>
-        </details>
+
+          <aside class="panel">
+            <div class="big">
+              <div><span id="total" class="num">0</span><span class="lbl">golpes</span></div>
+              <div><span id="ppm" class="num">0</span><span class="lbl">por minuto</span></div>
+              <div><span id="timer" class="num">0:00</span><span class="lbl">tempo</span></div>
+            </div>
+            <div id="comboStats" class="combo-stats" hidden>
+              Combinações: <strong id="comboScore">0 de 0</strong>
+            </div>
+            <h2>Por golpe</h2>
+            <ul id="types" class="bars"></ul>
+            <div class="sides">
+              <div><span id="sideLeft" class="num small">0</span><span class="lbl">lado esquerdo</span></div>
+              <div><span id="sideRight" class="num small">0</span><span class="lbl">lado direito</span></div>
+              <div><span id="guardDown" class="num small warn">0</span><span class="lbl">guarda baixa</span></div>
+            </div>
+          </aside>
+        </div>
       </section>
 
-      <aside class="panel">
-        <div class="big">
-          <div><span id="total" class="num">0</span><span class="lbl">golpes</span></div>
-          <div><span id="ppm" class="num">0</span><span class="lbl">por minuto</span></div>
-          <div><span id="timer" class="num">0:00</span><span class="lbl">tempo</span></div>
+      <!-- ================= TÉCNICAS ================= -->
+      <section id="view-tecnicas" class="view">
+        <div class="narrow">
+          <h1>As oito armas</h1>
+          <p class="lead">O Muay Thai usa punhos, cotovelos, joelhos e pernas. Cada técnica abaixo traz como fazer, os erros mais comuns e para que ela serve no dia a dia.</p>
+          <p id="safetyNote" class="note"></p>
+          <div id="techList" class="tech-list"></div>
+          <p class="fine">Conteúdo em revisão por profissionais. O app complementa, mas não substitui, aulas com uma professora ou professor.</p>
         </div>
+      </section>
 
-        <h2>Por tipo</h2>
-        <ul id="types" class="bars"></ul>
-
-        <h2>Por mão</h2>
-        <div class="hands">
-          <div><span id="handLeft" class="num small">0</span><span class="lbl">esquerda</span></div>
-          <div><span id="handRight" class="num small">0</span><span class="lbl">direita</span></div>
-          <div><span id="guardDown" class="num small warn">0</span><span class="lbl">guarda baixa</span></div>
+      <!-- ================= PROGRESSO ================= -->
+      <section id="view-progresso" class="view">
+        <div class="narrow">
+          <div class="rank-card">
+            <div>
+              <span class="lbl">Seu nível</span>
+              <div id="rankName" class="rank-name">Iniciante</div>
+            </div>
+            <div class="rank-xp"><span id="xp">0</span> XP</div>
+            <div class="meter"><div id="rankBar" class="meter-fill"></div></div>
+            <div id="rankNext" class="lbl"></div>
+          </div>
+          <div class="stat-grid">
+            <div><span id="pStreak" class="num">0</span><span class="lbl">dias seguidos</span></div>
+            <div><span id="pTotal" class="num">0</span><span class="lbl">golpes no total</span></div>
+            <div><span id="pSessions" class="num">0</span><span class="lbl">treinos</span></div>
+            <div><span id="pBest" class="num">0</span><span class="lbl">recorde no teste 30s</span></div>
+          </div>
+          <h2>Conquistas</h2>
+          <ul id="achList" class="ach-list"></ul>
+          <h2>Últimos treinos</h2>
+          <ol id="sessionList" class="session-list"></ol>
+          <p class="fine">Seu progresso fica salvo só neste aparelho.</p>
+          <button id="btnClear" class="ghost">Apagar meu progresso</button>
         </div>
+      </section>
 
-        <h2>Modo desafio</h2>
-        <p class="hint">O app fala um golpe e você tem pouco mais de 1 segundo para acertar o tipo.</p>
-        <div class="challenge">
-          <button id="btnChallenge">Começar desafio</button>
-          <span id="challengeScore" class="score">—</span>
+      <!-- ================= AJUDA ================= -->
+      <section id="view-ajuda" class="view">
+        <div class="narrow">
+          <div class="sos">
+            <h1>Em perigo agora?</h1>
+            <a class="sos-btn" href="tel:190">Ligar 190 · Polícia Militar</a>
+          </div>
+          <div class="help-card">
+            <h2>Ligue 180 · Central de Atendimento à Mulher</h2>
+            <p>Gratuito, 24 horas, em todo o Brasil. Para denunciar violência ou receber orientação sobre seus direitos e a rede de apoio. Você não precisa se identificar.</p>
+            <div class="help-actions">
+              <a class="button primary" href="tel:180">Ligar 180</a>
+              <a class="button" href="https://wa.me/556196100180" target="_blank" rel="noopener">WhatsApp (61) 9610-0180</a>
+            </div>
+          </div>
+          <div class="help-card">
+            <h2>Outros contatos</h2>
+            <ul class="plain">
+              <li><a href="tel:192">192</a> · SAMU (emergência médica)</li>
+              <li><strong>Delegacia da Mulher (DEAM)</strong> · procure a mais próxima da sua cidade</li>
+            </ul>
+          </div>
+          <div class="help-card">
+            <h2>Sobre o Thai Girl</h2>
+            <ul class="plain">
+              <li>O treino te deixa mais forte e confiante, mas numa situação real o objetivo é sempre criar uma chance de sair e pedir ajuda.</li>
+              <li>O app complementa, mas não substitui, aulas presenciais. Se puder, treine numa academia com turma feminina.</li>
+              <li>Respeite seus limites. Se tiver alguma condição de saúde, converse com um médico antes de começar.</li>
+              <li><strong>Privacidade:</strong> a câmera é processada só no seu aparelho. Nenhuma imagem é enviada para servidores.</li>
+            </ul>
+          </div>
         </div>
-
-        <h2>Últimos golpes</h2>
-        <ol id="history" class="history"></ol>
-      </aside>
+      </section>
     </main>
 
-    <footer class="foot">
-      Tudo roda no seu aparelho: o vídeo não é enviado para nenhum servidor.
-      As velocidades são estimativas do modelo de pose, não medições exatas.
-    </footer>
+    <dialog id="summary" class="summary">
+      <h2 id="sumTitle">Treino concluído!</h2>
+      <div class="big">
+        <div><span id="sumStrikes" class="num">0</span><span class="lbl">golpes</span></div>
+        <div><span id="sumTime" class="num">0:00</span><span class="lbl">tempo</span></div>
+        <div><span id="sumXp" class="num">+0</span><span class="lbl">XP</span></div>
+      </div>
+      <p id="sumDetail" class="sum-detail"></p>
+      <ul id="sumAch" class="ach-new"></ul>
+      <button id="sumClose" class="primary">Fechar</button>
+    </dialog>
 
     <script type="module" src="src/app.js"></script>
   </body>

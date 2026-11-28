@@ -1,4 +1,16 @@
-import { PunchDetector, PUNCH_NAMES } from './punch.js';
+import { StrikeDetector, STRIKES, STRIKE_TYPES } from './strikes.js';
+import { LEVELS, WARMUP, TECHNIQUES, SAFETY_NOTE } from './content.js';
+import { buildPlan, Workout } from './training.js';
+import {
+  ACHIEVEMENTS,
+  addSession,
+  clearProgress,
+  currentStreak,
+  loadProgress,
+  rankFor,
+  saveProgress,
+} from './progress.js';
+import { beep, bell, speak, stopSpeaking, unlockAudio } from './audio.js';
 
 // MediaPipe é carregado de uma CDN pública, com versão fixa.
 const MP_VERSION = '0.10.35';
@@ -7,90 +19,129 @@ const MODELS = {
   lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
   full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
 };
-const TYPES = ['jab', 'direto', 'gancho', 'uppercut'];
-const COLORS = { jab: '#4da3ff', direto: '#ff5a36', gancho: '#c77dff', uppercut: '#3ccf7a' };
-const ARM = { left: [11, 13, 15], right: [12, 14, 16] };
+const COLORS = {
+  jab: '#5aa9ff',
+  direto: '#ff4d8d',
+  gancho: '#b57bff',
+  uppercut: '#3fd58a',
+  cotovelada: '#ffb547',
+  joelhada: '#ff7a45',
+  teep: '#4dd6d6',
+  chute: '#ff5d5d',
+  guarda: '#f6eef8',
+};
+const LIMB_POINTS = {
+  'arm-left': [11, 13, 15],
+  'arm-right': [12, 14, 16],
+  'leg-left': [23, 25, 27],
+  'leg-right': [24, 26, 28],
+};
+const MODE_TEXT = {
+  guiado: ['Treino guiado', 'Escolha o nível abaixo e toque em Começar.'],
+  livre: ['Treino livre', 'Treine no seu ritmo. O app conta e reconhece cada golpe.'],
+  teste: ['Teste de 30 segundos', 'Quantos golpes você consegue em 30 segundos? Bata o seu recorde.'],
+};
+const MODE_LABEL = { guiado: 'Guiado', livre: 'Livre', teste: 'Teste 30s' };
+const TEST_SEC = 30;
+const PRAISE = ['Isso!', 'Boa!', 'Muito bem!', 'Perfeito!', 'Mandou bem!'];
 
 const $ = (id) => document.getElementById(id);
-const el = {
-  status: $('status'),
-  stage: $('stage'),
-  video: $('video'),
-  canvas: $('overlay'),
-  flash: $('flash'),
-  callout: $('callout'),
-  placeholder: $('placeholder'),
-  btnCamera: $('btnCamera'),
-  fileVideo: $('fileVideo'),
-  btnStop: $('btnStop'),
-  btnReset: $('btnReset'),
-  stance: $('stance'),
-  sensitivity: $('sensitivity'),
-  sensOut: $('sensOut'),
-  model: $('model'),
-  mirror: $('mirror'),
-  sound: $('sound'),
-  debug: $('debug'),
-  debugOut: $('debugOut'),
-  total: $('total'),
-  ppm: $('ppm'),
-  timer: $('timer'),
-  types: $('types'),
-  handLeft: $('handLeft'),
-  handRight: $('handRight'),
-  guardDown: $('guardDown'),
-  btnChallenge: $('btnChallenge'),
-  challengeScore: $('challengeScore'),
-  history: $('history'),
-};
-const ctx = el.canvas.getContext('2d');
+const el = new Proxy({}, { get: (cache, id) => (cache[id] ??= $(id)) });
+const ctx = el.overlay.getContext('2d');
 
-let vision = null; // módulo do MediaPipe
+// ---------- estado ----------
+let vision = null;
 let fileset = null;
 let landmarker = null;
 let stream = null;
-let running = false;
+let running = false; // vídeo (câmera ou arquivo) rodando
+let source = null; // 'camera' | 'file'
 let lastVideoTime = -1;
-let lastFrameT = 0;
+let lastPoseAt = 0;
 let fps = 0;
-const detector = new PunchDetector();
-const highlight = { left: 0, right: 0, color: { left: '#fff', right: '#fff' } };
+let lastFrameAt = 0;
+let mode = 'guiado';
+let levelId = LEVELS[0].id;
+let session = null;
+let wakeLock = null;
+let progress = loadProgress();
+const detector = new StrikeDetector();
+const highlight = {};
 
-// ---------- sessão ----------
-const session = {
-  punches: [],
-  elapsedMs: 0,
-  runningSince: null,
+// ---------- utilidades ----------
+const fmtTime = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
-const elapsed = () => session.elapsedMs + (session.runningSince ? performance.now() - session.runningSince : 0);
+const fmtElapsed = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+const say = (text, opts) => {
+  if (el.voice.checked) speak(text, opts);
+};
+const level = () => LEVELS.find((l) => l.id === levelId);
 
-function resetSession() {
-  session.punches = [];
-  session.elapsedMs = 0;
-  session.runningSince = running ? performance.now() : null;
-  detector.reset();
-  el.history.innerHTML = '';
-  challenge.hits = 0;
-  challenge.attempts = 0;
-  renderStats();
-  renderChallenge();
-}
-
-// ---------- modelo ----------
 function setStatus(text, kind = '') {
   el.status.textContent = text;
   el.status.className = `status ${kind}`;
 }
 
+// ---------- navegação ----------
+document.querySelectorAll('.tab').forEach((tab) =>
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab.dataset.view}`));
+    if (tab.dataset.view === 'progresso') renderProgress();
+    window.scrollTo(0, 0);
+  }),
+);
+
+document.querySelectorAll('.mode').forEach((btn) =>
+  btn.addEventListener('click', () => {
+    if (session) return;
+    mode = btn.dataset.mode;
+    document.querySelectorAll('.mode').forEach((b) => b.classList.toggle('active', b === btn));
+    renderModeSetup();
+  }),
+);
+
+function renderModeSetup() {
+  const [title, text] = MODE_TEXT[mode];
+  el.placeholderTitle.textContent = title;
+  el.placeholderText.textContent = text;
+  el.levelPicker.hidden = mode !== 'guiado';
+  el.warmupRow.hidden = mode !== 'guiado';
+  el.comboStats.hidden = mode !== 'guiado';
+}
+
+function renderLevels() {
+  el.levelPicker.innerHTML = '';
+  for (const l of LEVELS) {
+    const b = document.createElement('button');
+    b.className = `level${l.id === levelId ? ' active' : ''}`;
+    const mins = Math.round((l.rounds * l.roundSec + (l.rounds - 1) * l.restSec) / 60);
+    b.innerHTML = `<strong></strong><span></span><em>${l.rounds} rounds de ${fmtElapsed(l.roundSec * 1000)} · ~${mins} min</em>`;
+    b.querySelector('strong').textContent = l.name;
+    b.querySelector('span').textContent = l.description;
+    b.addEventListener('click', () => {
+      levelId = l.id;
+      renderLevels();
+    });
+    el.levelPicker.append(b);
+  }
+}
+
+// ---------- modelo ----------
 async function loadModel(kind) {
-  setStatus('Carregando modelo…');
-  el.btnCamera.disabled = true;
+  setStatus('Carregando detector…');
+  el.btnStart.disabled = true;
   try {
     if (!vision) {
       vision = await import(`${MP_URL}/vision_bundle.mjs`);
       fileset = await vision.FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
     }
-    if (landmarker) landmarker.close();
+    landmarker?.close();
     const options = (delegate) => ({
       baseOptions: { modelAssetPath: MODELS[kind], delegate },
       runningMode: 'VIDEO',
@@ -105,16 +156,15 @@ async function loadModel(kind) {
       landmarker = await vision.PoseLandmarker.createFromOptions(fileset, options('CPU'));
     }
     setStatus('Pronto', 'ok');
-    el.btnCamera.disabled = false;
+    el.btnStart.disabled = false;
   } catch (err) {
     console.error(err);
-    setStatus('Não foi possível carregar o modelo. Verifique a conexão e recarregue.', 'err');
+    setStatus('Não foi possível carregar o detector. Verifique a internet e recarregue.', 'err');
   }
 }
 
-// ---------- fontes de vídeo ----------
+// ---------- vídeo ----------
 async function startCamera() {
-  stopSource();
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -122,108 +172,400 @@ async function startCamera() {
     });
   } catch (err) {
     console.error(err);
-    setStatus('Sem acesso à câmera. Permita o uso da câmera no navegador (a página precisa estar em https).', 'err');
-    return;
+    setStatus('Sem acesso à câmera. Permita o uso da câmera nas configurações do navegador.', 'err');
+    return false;
   }
   el.video.srcObject = stream;
+  source = 'camera';
   el.mirror.checked = true;
   applyMirror();
   await el.video.play();
-  begin();
+  startLoop();
+  return true;
 }
 
 async function startFile(file) {
-  stopSource();
+  if (session) endSession({ save: false });
   el.video.srcObject = null;
   el.video.src = URL.createObjectURL(file);
+  source = 'file';
   el.mirror.checked = false;
   applyMirror();
   await el.video.play();
-  begin();
+  startLoop();
+  startSession({ mode: 'livre', save: false });
 }
 
-function begin() {
+function startLoop() {
   running = true;
   lastVideoTime = -1;
+  lastPoseAt = performance.now();
   detector.reset();
-  session.runningSince = performance.now();
   el.placeholder.hidden = true;
-  el.btnStop.disabled = false;
   requestAnimationFrame(loop);
 }
 
-function stopSource() {
-  if (session.runningSince) {
-    session.elapsedMs += performance.now() - session.runningSince;
-    session.runningSince = null;
-  }
+function stopVideo() {
   running = false;
-  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   el.video.pause();
-  if (el.video.src) URL.revokeObjectURL(el.video.src);
+  if (source === 'file' && el.video.src) URL.revokeObjectURL(el.video.src);
   el.video.removeAttribute('src');
-  el.btnStop.disabled = true;
-  stopChallenge();
+  el.video.srcObject = null;
+  source = null;
+  ctx.clearRect(0, 0, el.overlay.width, el.overlay.height);
+  el.placeholder.hidden = false;
+  el.frameHint.hidden = true;
 }
 
 function applyMirror() {
   el.stage.classList.toggle('mirrored', el.mirror.checked);
 }
 
+// ---------- sessão ----------
+async function onStartClick() {
+  unlockAudio();
+  if (!(await startCamera())) return;
+  startSession({ mode, save: true });
+}
+
+function startSession({ mode: m, save }) {
+  const now = performance.now();
+  session = {
+    mode: m,
+    save,
+    strikes: [],
+    elapsedMs: 0,
+    runningSince: now,
+    paused: false,
+    roundsDone: 0,
+    workout: null,
+    test: null,
+  };
+  detector.reset();
+  renderStats();
+  setRunningUi(true);
+  el.stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  requestWakeLock();
+  if (m === 'guiado') {
+    const l = level();
+    const plan = buildPlan(l, { warmupSec: el.warmup.checked ? WARMUP.seconds : 0 });
+    session.workout = new Workout(plan, { combos: l.combos, warmupSteps: WARMUP.steps });
+    handleSignals(session.workout.start(now));
+  } else if (m === 'teste') {
+    session.test = { phase: 'countdown', start: now, lastCount: 4, count: 0 };
+    say('Prepare-se. Golpes variados, o mais rápido que puder.');
+  } else if (source === 'camera') {
+    say('Treino livre. Quando quiser, comece.');
+  }
+}
+
+function sessionElapsed() {
+  if (!session) return 0;
+  return session.elapsedMs + (session.runningSince != null ? performance.now() - session.runningSince : 0);
+}
+
+function togglePause() {
+  if (!session?.workout) return;
+  const now = performance.now();
+  if (session.paused) {
+    session.paused = false;
+    session.runningSince = now;
+    session.workout.resume(now);
+    el.btnPause.textContent = 'Pausar';
+    el.bigText.hidden = true;
+    say('Vamos voltar.');
+  } else {
+    session.paused = true;
+    session.elapsedMs = sessionElapsed();
+    session.runningSince = null;
+    session.workout.pause(now);
+    el.btnPause.textContent = 'Continuar';
+    showBigText('Pausado');
+    stopSpeaking();
+  }
+}
+
+function endSession({ completed = false, save = session?.save } = {}) {
+  if (!session) return;
+  const s = session;
+  const durationMs = sessionElapsed();
+  session = null;
+  setRunningUi(false);
+  releaseWakeLock();
+  stopSpeaking();
+  el.phase.hidden = true;
+  el.combo.hidden = true;
+  el.bigText.hidden = true;
+  stopVideo();
+
+  const counts = {};
+  for (const p of s.strikes) counts[p.type] = (counts[p.type] ?? 0) + 1;
+  const record = {
+    date: Date.now(),
+    mode: s.mode,
+    durationMs: Math.round(durationMs),
+    strikes: s.strikes.length,
+    counts,
+    comboHits: s.workout?.stats.comboHits ?? 0,
+    comboTotal: s.workout?.stats.comboTotal ?? 0,
+    roundsDone: s.roundsDone,
+    completed,
+    test30: s.test ? s.test.count : null,
+  };
+  const prevBest = progress.best30;
+  let xp = 0;
+  let unlocked = [];
+  if (save && (record.strikes > 0 || completed)) {
+    const r = addSession(progress, record);
+    progress = r.progress;
+    xp = r.xp;
+    unlocked = r.unlocked;
+    saveProgress(progress);
+  }
+  if (record.strikes > 0 || completed || s.test) showSummary(record, { xp, unlocked, prevBest, saved: save });
+}
+
+function setRunningUi(on) {
+  el.btnStart.hidden = on;
+  el.btnEnd.hidden = !on;
+  el.btnPause.hidden = !(on && session?.mode === 'guiado');
+  el.btnPause.textContent = 'Pausar';
+  el.levelPicker.hidden = on || mode !== 'guiado';
+  el.warmupRow.hidden = on || mode !== 'guiado';
+  document.querySelectorAll('.mode').forEach((b) => (b.disabled = on));
+}
+
+async function requestWakeLock() {
+  try {
+    wakeLock = await navigator.wakeLock?.request('screen');
+  } catch {
+    wakeLock = null;
+  }
+}
+function releaseWakeLock() {
+  wakeLock?.release().catch(() => {});
+  wakeLock = null;
+}
+
 // ---------- laço principal ----------
 function loop() {
   if (!running) return;
   const v = el.video;
+  const now = performance.now();
   if (v.ended) {
-    stopSource();
-    el.placeholder.hidden = false;
+    endSession({ save: false });
     return;
   }
   if (landmarker && v.readyState >= 2 && v.currentTime !== lastVideoTime) {
     lastVideoTime = v.currentTime;
-    const now = performance.now();
-    fps = fps * 0.9 + (1000 / Math.max(1, now - lastFrameT)) * 0.1;
-    lastFrameT = now;
-    if (el.canvas.width !== v.videoWidth) {
-      el.canvas.width = v.videoWidth;
-      el.canvas.height = v.videoHeight;
+    fps = fps * 0.9 + (1000 / Math.max(1, now - lastFrameAt)) * 0.1;
+    lastFrameAt = now;
+    if (el.overlay.width !== v.videoWidth) {
+      el.overlay.width = v.videoWidth;
+      el.overlay.height = v.videoHeight;
     }
     const result = landmarker.detectForVideo(v, now);
     const image = result.landmarks?.[0];
     const world = result.worldLandmarks?.[0];
-    if (world) for (const p of detector.update(world, now)) onPunch(p);
+    if (image) lastPoseAt = now;
+    if (world) for (const s of detector.update(world, now, image)) onStrike(s, now);
     draw(image, now);
+    renderFrameHint(!!image, now);
     if (el.debug.checked) renderDebug(!!image);
   }
-  renderClock();
+  // A sessão pode terminar no meio destas chamadas (fim do treino ou do teste).
+  if (session?.workout) handleSignals(session.workout.tick(now));
+  if (session?.test) tickTest(now);
+  if (session) renderClock();
   requestAnimationFrame(loop);
+}
+
+// ---------- golpes ----------
+function onStrike(s, now) {
+  highlight[`${s.limb}-${s.side}`] = { at: now, color: COLORS[s.type] };
+  if (!session || session.paused) return;
+  if (session.test && session.test.phase !== 'go') return;
+  session.strikes.push({ ...s, at: sessionElapsed() });
+  if (session.test) session.test.count++;
+  showFlash(s);
+  if (el.sound.checked) beep(700 + STRIKE_TYPES.indexOf(s.type) * 60, 0.08, 0.1);
+  if (session.workout) handleComboResult(session.workout.onStrike(s, now));
+  renderStats();
+}
+
+let flashTimer = 0;
+function showFlash(s) {
+  el.flash.replaceChildren(s.name);
+  el.flash.style.color = COLORS[s.type];
+  if (s.guardDown) {
+    const small = document.createElement('small');
+    small.textContent = 'Guarda alta!';
+    el.flash.append(small);
+  }
+  el.flash.classList.add('show');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => el.flash.classList.remove('show'), 550);
+}
+
+function showBigText(text, cls = '') {
+  el.bigText.textContent = text;
+  el.bigText.className = `big-text ${cls}`;
+  el.bigText.hidden = false;
+}
+
+// ---------- treino guiado ----------
+function handleSignals(signals) {
+  for (const sig of signals) {
+    switch (sig.type) {
+      case 'phase':
+        onPhase(sig.phase);
+        break;
+      case 'warmupStep':
+        showBigText(sig.text.replace(/^Aquecimento\. /, ''));
+        say(sig.text);
+        break;
+      case 'tenSeconds':
+        if (sig.phase.kind === 'round') {
+          beep(1200, 0.08);
+          setTimeout(() => beep(1200, 0.08), 180);
+          say('Dez segundos! Força!', { interrupt: false });
+        } else say('Prepare-se.', { interrupt: false });
+        break;
+      case 'callout':
+        renderCombo(sig.combo);
+        say(sig.combo.seq.map((t) => STRIKES[t].name).join(', '), { rate: 1.2 });
+        renderStats();
+        break;
+      case 'comboMissed':
+        renderCombo(sig.combo, { missed: true });
+        break;
+      case 'done':
+        session.roundsDone++;
+        bell(3);
+        say('Treino concluído! Parabéns!');
+        endSession({ completed: true });
+        return;
+    }
+  }
+}
+
+function onPhase(phase) {
+  el.phase.hidden = false;
+  el.phase.className = `phase ${phase.kind === 'descanso' ? 'rest' : phase.kind === 'aquecimento' ? 'warm' : ''}`;
+  el.combo.hidden = true;
+  if (phase.kind === 'aquecimento') {
+    el.phaseName.textContent = 'Aquecimento';
+  } else if (phase.kind === 'round') {
+    el.phaseName.textContent = `Round ${phase.index} de ${phase.of}`;
+    el.bigText.hidden = true;
+    bell(1);
+    say(phase.index === 1 ? 'Round 1. Guarda alta. Vamos!' : `Round ${phase.index}. Vamos!`, { interrupt: false });
+  } else {
+    session.roundsDone++;
+    el.phaseName.textContent = 'Descanso';
+    showBigText('Respire fundo e solte os braços');
+    bell(2);
+    say('Descanso. Respire fundo.', { interrupt: false });
+  }
+  renderStats();
+}
+
+function renderCombo(combo, { missed = false } = {}) {
+  el.combo.hidden = false;
+  el.combo.replaceChildren(
+    ...combo.seq.map((t, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.textContent = STRIKES[t].name;
+      if (i < combo.index) chip.classList.add('hit');
+      else if (missed) chip.classList.add('miss');
+      else if (i === combo.index) chip.classList.add('current');
+      return chip;
+    }),
+  );
+}
+
+function handleComboResult(r) {
+  if (!r) return;
+  if (r.type === 'comboWrong') {
+    el.combo.children[r.combo.index]?.classList.add('wrong');
+    return;
+  }
+  renderCombo(r.combo);
+  if (r.type === 'comboDone') {
+    beep(1320, 0.1, 0.12);
+    if (Math.random() < 0.4) say(PRAISE[Math.floor(Math.random() * PRAISE.length)], { interrupt: false });
+    setTimeout(() => {
+      if (session?.workout && !session.workout.combo) el.combo.hidden = true;
+    }, 700);
+  }
+  renderStats();
+}
+
+// ---------- teste de 30 segundos ----------
+function tickTest(now) {
+  const t = session.test;
+  if (session.paused) return;
+  if (t.phase === 'countdown') {
+    const left = Math.ceil((t.start + 3000 - now) / 1000);
+    if (left !== t.lastCount && left > 0) {
+      t.lastCount = left;
+      showBigText(String(left), 'count');
+      beep(660, 0.1);
+    }
+    if (left <= 0) {
+      t.phase = 'go';
+      t.goAt = now;
+      el.bigText.hidden = true;
+      el.phase.hidden = false;
+      el.phase.className = 'phase';
+      el.phaseName.textContent = 'Teste';
+      bell(1);
+      say('Já!');
+    }
+    return;
+  }
+  const remaining = t.goAt + TEST_SEC * 1000 - now;
+  el.phaseTime.textContent = fmtTime(remaining);
+  if (remaining <= 0) {
+    bell(2);
+    say(`Tempo! ${t.count} golpes.`);
+    endSession({ completed: false });
+  }
 }
 
 // ---------- desenho ----------
 function draw(lm, now) {
-  const { width: w, height: h } = el.canvas;
+  const { width: w, height: h } = el.overlay;
   ctx.clearRect(0, 0, w, h);
   if (!lm) return;
-  const conns = vision.PoseLandmarker.POSE_CONNECTIONS;
-  ctx.lineWidth = Math.max(2, w / 320);
-  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-  for (const { start, end } of conns) {
-    if (start < 11 || end < 11) continue; // ignora o rosto
+  const thin = Math.max(2, w / 320);
+  const line = (a, b) => {
+    if ((a.visibility ?? 1) < 0.4 || (b.visibility ?? 1) < 0.4) return;
+    ctx.beginPath();
+    ctx.moveTo(a.x * w, a.y * h);
+    ctx.lineTo(b.x * w, b.y * h);
+    ctx.stroke();
+  };
+  ctx.lineWidth = thin;
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  for (const { start, end } of vision.PoseLandmarker.POSE_CONNECTIONS) {
+    if (start < 11 || end < 11) continue; // sem o rosto
     line(lm[start], lm[end]);
   }
-  // Destaca o braço que acabou de golpear.
-  for (const side of ['left', 'right']) {
-    const k = Math.max(0, 1 - (now - highlight[side]) / 350);
+  for (const [key, pts] of Object.entries(LIMB_POINTS)) {
+    const hl = highlight[key];
+    const k = hl ? Math.max(0, 1 - (now - hl.at) / 350) : 0;
     if (k <= 0) continue;
     ctx.globalAlpha = k;
-    ctx.lineWidth = Math.max(6, w / 110);
-    ctx.strokeStyle = highlight.color[side];
-    const [s, e, wr] = ARM[side];
-    line(lm[s], lm[e]);
-    line(lm[e], lm[wr]);
+    ctx.lineWidth = Math.max(6, w / 100);
+    ctx.strokeStyle = hl.color;
+    line(lm[pts[0]], lm[pts[1]]);
+    line(lm[pts[1]], lm[pts[2]]);
     ctx.globalAlpha = 1;
-    ctx.lineWidth = Math.max(2, w / 320);
+    ctx.lineWidth = thin;
   }
   ctx.fillStyle = '#fff';
   for (let i = 11; i < lm.length; i++) {
@@ -232,100 +574,37 @@ function draw(lm, now) {
     ctx.arc(lm[i].x * w, lm[i].y * h, Math.max(3, w / 220), 0, Math.PI * 2);
     ctx.fill();
   }
-
-  function line(a, b) {
-    if ((a.visibility ?? 1) < 0.4 || (b.visibility ?? 1) < 0.4) return;
-    ctx.beginPath();
-    ctx.moveTo(a.x * w, a.y * h);
-    ctx.lineTo(b.x * w, b.y * h);
-    ctx.stroke();
-  }
 }
 
-// ---------- golpes ----------
-const handName = (hand) => (hand === 'left' ? 'esquerda' : 'direita');
-
-function onPunch(p) {
-  p.at = elapsed();
-  session.punches.push(p);
-  highlight[p.hand] = performance.now();
-  highlight.color[p.hand] = COLORS[p.type];
-  showFlash(p);
-  beep(p.type);
-  addHistory(p);
-  challenge.check(p);
-  renderStats();
+function renderFrameHint(hasPose, now) {
+  let text = '';
+  if (!hasPose && now - lastPoseAt > 1200) text = 'Não estou te vendo. Fique de corpo inteiro no quadro.';
+  else if (hasPose && !detector.legsVisible) text = 'Seus pés não aparecem: joelhadas, teep e chutes não serão contados. Afaste-se um pouco.';
+  el.frameHint.textContent = text;
+  el.frameHint.hidden = !text || !session;
 }
 
-let flashTimer = 0;
-function showFlash(p) {
-  el.flash.innerHTML = '';
-  el.flash.style.color = COLORS[p.type];
-  el.flash.append(p.name);
-  if (p.guardDown) {
-    const small = document.createElement('small');
-    small.textContent = 'Guarda baixa!';
-    el.flash.append(small);
-  }
-  el.flash.classList.add('show');
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => el.flash.classList.remove('show'), 550);
-}
-
-function addHistory(p) {
-  const li = document.createElement('li');
-  const left = document.createElement('span');
-  const tag = document.createElement('span');
-  tag.className = 'tag';
-  tag.style.color = COLORS[p.type];
-  tag.textContent = p.name;
-  left.append(tag, ` · mão ${handName(p.hand)}`);
-  const meta = document.createElement('span');
-  meta.className = 'meta';
-  meta.textContent = `${p.speed.toFixed(1)} m/s · ${p.durationMs} ms${p.guardDown ? ' · guarda baixa' : ''}`;
-  li.append(left, meta);
-  el.history.prepend(li);
-  while (el.history.children.length > 30) el.history.lastChild.remove();
-}
-
-let audioCtx = null;
-function beep(type) {
-  if (!el.sound.checked) return;
-  try {
-    audioCtx ??= new AudioContext();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.frequency.value = { jab: 880, direto: 660, gancho: 520, uppercut: 1040 }[type];
-    gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
-    osc.connect(gain).connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.13);
-  } catch {
-    // áudio indisponível: ignora
-  }
-}
-
-// ---------- estatísticas ----------
+// ---------- painel ----------
 function buildTypeBars() {
   el.types.innerHTML = '';
-  for (const t of TYPES) {
+  for (const t of STRIKE_TYPES) {
     const li = document.createElement('li');
-    li.innerHTML = `<span>${PUNCH_NAMES[t]}</span><span class="track"><span class="fill" style="background:${COLORS[t]}"></span></span><span class="count">0</span>`;
     li.dataset.type = t;
+    li.innerHTML = `<span></span><span class="track"><span class="fill" style="background:${COLORS[t]}"></span></span><span class="count">0</span>`;
+    li.firstChild.textContent = STRIKES[t].name;
     el.types.append(li);
   }
 }
 
 function renderStats() {
-  const ps = session.punches;
+  const ps = session?.strikes ?? [];
   el.total.textContent = ps.length;
-  const counts = Object.fromEntries(TYPES.map((t) => [t, 0]));
+  const counts = Object.fromEntries(STRIKE_TYPES.map((t) => [t, 0]));
   let left = 0;
   let guard = 0;
   for (const p of ps) {
     counts[p.type]++;
-    if (p.hand === 'left') left++;
+    if (p.side === 'left') left++;
     if (p.guardDown) guard++;
   }
   const max = Math.max(1, ...Object.values(counts));
@@ -334,115 +613,136 @@ function renderStats() {
     li.querySelector('.count').textContent = c;
     li.querySelector('.fill').style.width = `${(c / max) * 100}%`;
   }
-  el.handLeft.textContent = left;
-  el.handRight.textContent = ps.length - left;
+  el.sideLeft.textContent = left;
+  el.sideRight.textContent = ps.length - left;
   el.guardDown.textContent = guard;
+  const st = session?.workout?.stats;
+  el.comboScore.textContent = st ? `${st.comboHits} de ${st.comboTotal}` : '0 de 0';
   renderClock();
 }
 
 function renderClock() {
-  const ms = elapsed();
-  const s = Math.floor(ms / 1000);
-  el.timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  // Golpes por minuto nos últimos 60 segundos.
+  const ms = sessionElapsed();
+  el.timer.textContent = fmtElapsed(ms);
+  const w = session?.workout;
+  if (w && w.phase) el.phaseTime.textContent = fmtTime(w.remainingMs(performance.now()));
   const windowMs = Math.min(60000, ms);
-  if (windowMs < 5000) {
+  if (!session || windowMs < 5000) {
     el.ppm.textContent = '0';
     return;
   }
-  const recent = session.punches.filter((p) => p.at >= ms - windowMs).length;
+  const recent = session.strikes.filter((p) => p.at >= ms - windowMs).length;
   el.ppm.textContent = Math.round((recent / windowMs) * 60000);
 }
 
 function renderDebug(hasPose) {
   el.debugOut.hidden = false;
-  const fmt = (side) => {
-    const l = detector.live[side];
-    if (!l) return `${side}: —`;
-    return `${side === 'left' ? 'esq' : 'dir'}: ${l.state.padEnd(11)} vel ${l.speed.toFixed(2)} m/s  ext ${l.ext.toFixed(2)}  cotovelo ${l.angle.toFixed(0)}°`;
-  };
-  el.debugOut.textContent = `pose: ${hasPose ? 'sim' : 'não'}  ~${fps.toFixed(0)} fps\n${fmt('left')}\n${fmt('right')}`;
+  const rows = Object.entries(detector.live).map(([k, l]) =>
+    l ? `${k.padEnd(9)} ${l.state.padEnd(11)} vel ${l.speed.toFixed(2)} m/s  ext ${l.ext.toFixed(2)}  ângulo ${l.angle.toFixed(0)}°` : `${k.padEnd(9)} fora do quadro`,
+  );
+  el.debugOut.textContent = `pose: ${hasPose ? 'sim' : 'não'}  ~${fps.toFixed(0)} fps\n${rows.join('\n')}`;
 }
 
-// ---------- modo desafio ----------
-const challenge = {
-  active: false,
-  timer: 0,
-  current: null, // { type, until }
-  hits: 0,
-  attempts: 0,
-  check(p) {
-    if (!this.active || !this.current || this.current.done) return;
-    if (performance.now() > this.current.until) return;
-    if (p.type === this.current.type) {
-      this.current.done = true;
-      this.hits++;
-      el.callout.className = 'callout hit';
-      renderChallenge();
-    }
-  },
-};
-
-function nextCallout() {
-  if (!challenge.active) return;
-  if (challenge.current && !challenge.current.done) el.callout.className = 'callout miss';
-  setTimeout(() => {
-    if (!challenge.active) return;
-    const type = TYPES[Math.floor(Math.random() * TYPES.length)];
-    challenge.current = { type, until: performance.now() + 1700, done: false };
-    challenge.attempts++;
-    el.callout.hidden = false;
-    el.callout.className = 'callout';
-    el.callout.textContent = PUNCH_NAMES[type];
-    speak(PUNCH_NAMES[type]);
-    renderChallenge();
-  }, 500);
-  challenge.timer = setTimeout(nextCallout, 2800);
+// ---------- resumo ----------
+function showSummary(r, { xp, unlocked, prevBest, saved }) {
+  el.sumTitle.textContent =
+    r.test30 != null ? (r.test30 > prevBest && saved ? 'Novo recorde!' : 'Teste concluído') : r.completed ? 'Treino concluído!' : 'Bom treino!';
+  el.sumStrikes.textContent = r.strikes;
+  el.sumTime.textContent = fmtElapsed(r.durationMs);
+  el.sumXp.textContent = saved ? `+${xp}` : '—';
+  const parts = [];
+  if (r.mode === 'guiado') parts.push(`Combinações certas: ${r.comboHits} de ${r.comboTotal}. Rounds: ${r.roundsDone}.`);
+  if (r.test30 != null) parts.push(`${r.test30} golpes em 30 segundos. Seu recorde: ${Math.max(prevBest, saved ? r.test30 : 0)}.`);
+  const top = Object.entries(r.counts).sort((a, b) => b[1] - a[1])[0];
+  if (top) parts.push(`Golpe mais usado: ${STRIKES[top[0]].name} (${top[1]}).`);
+  if (!saved) parts.push('Análise de vídeo: não conta para o seu progresso.');
+  el.sumDetail.textContent = parts.join(' ');
+  el.sumAch.replaceChildren(
+    ...unlocked.map((a) => {
+      const li = document.createElement('li');
+      li.textContent = `🏅 ${a.name}`;
+      return li;
+    }),
+  );
+  el.summary.showModal();
 }
 
-function speak(text) {
-  if (!('speechSynthesis' in window)) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'pt-BR';
-  u.rate = 1.15;
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+// ---------- técnicas ----------
+function renderTechniques() {
+  el.safetyNote.textContent = SAFETY_NOTE;
+  const levelName = Object.fromEntries(LEVELS.map((l) => [l.id, l.name]));
+  for (const t of TECHNIQUES) {
+    const d = document.createElement('details');
+    d.className = 'tech';
+    d.innerHTML = `
+      <summary>
+        <span class="dot" style="background:${COLORS[t.id]}"></span>
+        <span><span class="t-name"></span><br /><span class="t-thai"></span></span>
+        <span class="t-level"></span>
+      </summary>
+      <h3>Como fazer</h3><ol class="how"></ol>
+      <h3>Erros comuns</h3><ul class="mistakes"></ul>
+      <p class="daily"><strong>No dia a dia:</strong> <span></span></p>`;
+    d.querySelector('.t-name').textContent = t.name;
+    d.querySelector('.t-thai').textContent = t.thai;
+    d.querySelector('.t-level').textContent = levelName[t.level];
+    const li = (text) => Object.assign(document.createElement('li'), { textContent: text });
+    d.querySelector('.how').append(...t.how.map(li));
+    d.querySelector('.mistakes').append(...t.mistakes.map(li));
+    d.querySelector('.daily span').textContent = t.daily;
+    el.techList.append(d);
+  }
 }
 
-function startChallenge() {
-  challenge.active = true;
-  challenge.hits = 0;
-  challenge.attempts = 0;
-  el.btnChallenge.textContent = 'Parar desafio';
-  renderChallenge();
-  nextCallout();
-}
-
-function stopChallenge() {
-  challenge.active = false;
-  clearTimeout(challenge.timer);
-  challenge.current = null;
-  el.callout.hidden = true;
-  el.btnChallenge.textContent = 'Começar desafio';
-}
-
-function renderChallenge() {
-  el.challengeScore.textContent = challenge.attempts ? `${challenge.hits} de ${challenge.attempts}` : '—';
+// ---------- progresso ----------
+function renderProgress() {
+  const r = rankFor(progress.xp);
+  el.rankName.textContent = r.name;
+  el.xp.textContent = progress.xp.toLocaleString('pt-BR');
+  el.rankBar.style.width = `${Math.round(r.fraction * 100)}%`;
+  el.rankNext.textContent = r.next ? `Faltam ${r.toNext.toLocaleString('pt-BR')} XP para ${r.next}` : 'Nível máximo!';
+  el.pStreak.textContent = currentStreak(progress);
+  el.pTotal.textContent = progress.totalStrikes.toLocaleString('pt-BR');
+  el.pSessions.textContent = progress.sessions.length;
+  el.pBest.textContent = progress.best30;
+  el.achList.replaceChildren(
+    ...ACHIEVEMENTS.map((a) => {
+      const li = document.createElement('li');
+      li.className = progress.achievements.includes(a.id) ? 'on' : '';
+      li.innerHTML = '<strong></strong><span></span>';
+      li.firstChild.textContent = `${progress.achievements.includes(a.id) ? '🏅' : '🔒'} ${a.name}`;
+      li.lastChild.textContent = a.desc;
+      return li;
+    }),
+  );
+  if (!progress.sessions.length) {
+    el.sessionList.innerHTML = '<li><span>Nenhum treino ainda. Bora começar?</span></li>';
+    return;
+  }
+  el.sessionList.replaceChildren(
+    ...progress.sessions.slice(0, 20).map((s) => {
+      const li = document.createElement('li');
+      const date = new Date(s.date).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+      li.innerHTML = '<span></span><span class="meta"></span>';
+      li.firstChild.textContent = `${date} · ${MODE_LABEL[s.mode] ?? s.mode}`;
+      li.lastChild.textContent = `${s.strikes} golpes · ${fmtElapsed(s.durationMs)} · +${s.xp} XP`;
+      return li;
+    }),
+  );
 }
 
 // ---------- eventos ----------
-el.btnCamera.addEventListener('click', startCamera);
+el.btnStart.addEventListener('click', onStartClick);
+el.btnEnd.addEventListener('click', () => endSession({ completed: false }));
+el.btnPause.addEventListener('click', togglePause);
 el.fileVideo.addEventListener('change', () => {
   const f = el.fileVideo.files[0];
-  if (f) startFile(f);
+  if (f) {
+    unlockAudio();
+    startFile(f);
+  }
   el.fileVideo.value = '';
 });
-el.btnStop.addEventListener('click', () => {
-  stopSource();
-  el.placeholder.hidden = false;
-  ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
-});
-el.btnReset.addEventListener('click', resetSession);
 el.stance.addEventListener('change', () => detector.setOptions({ stance: el.stance.value }));
 el.sensitivity.addEventListener('input', () => {
   const s = Number(el.sensitivity.value);
@@ -451,11 +751,30 @@ el.sensitivity.addEventListener('input', () => {
 });
 el.model.addEventListener('change', () => loadModel(el.model.value));
 el.mirror.addEventListener('change', applyMirror);
-el.debug.addEventListener('change', () => {
-  el.debugOut.hidden = !el.debug.checked;
+el.debug.addEventListener('change', () => (el.debugOut.hidden = !el.debug.checked));
+el.sumClose.addEventListener('click', () => {
+  el.summary.close();
+  renderStats();
 });
-el.btnChallenge.addEventListener('click', () => (challenge.active ? stopChallenge() : startChallenge()));
+el.btnClear.addEventListener('click', () => {
+  if (!confirm('Apagar todo o seu progresso neste aparelho? Isso não pode ser desfeito.')) return;
+  clearProgress();
+  progress = loadProgress();
+  renderProgress();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && session?.workout && !session.paused) togglePause();
+  if (document.visibilityState === 'visible' && session && !wakeLock) requestWakeLock();
+});
 
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+renderLevels();
+renderModeSetup();
 buildTypeBars();
 renderStats();
+renderTechniques();
+renderProgress();
 loadModel(el.model.value);
