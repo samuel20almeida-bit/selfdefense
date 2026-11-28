@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Contador de Golpes</title>
+    <meta name="description" content="Conta e classifica golpes de boxe pela câmera, direto no navegador." />
+    <meta name="theme-color" content="#0f1115" />
+    <link rel="stylesheet" href="src/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Contador de Golpes</h1>
+      <span id="status" class="status">Carregando modelo…</span>
+    </header>
+
+    <main class="layout">
+      <section class="stage-wrap">
+        <div id="stage" class="stage mirrored">
+          <video id="video" playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div id="flash" class="flash" aria-live="polite"></div>
+          <div id="callout" class="callout" hidden></div>
+          <div id="placeholder" class="placeholder">
+            <p>Fique a uns 2 metros da câmera, com o tronco e os braços inteiros no quadro.</p>
+            <p class="hint">De frente ou levemente de lado (uns 45°) funciona melhor.</p>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="btnCamera" class="primary" disabled>Iniciar câmera</button>
+          <label class="button" id="lblVideo">
+            Usar vídeo
+            <input id="fileVideo" type="file" accept="video/*" hidden />
+          </label>
+          <button id="btnStop" disabled>Parar</button>
+          <button id="btnReset">Zerar</button>
+        </div>
+
+        <details class="settings">
+          <summary>Ajustes</summary>
+          <div class="grid">
+            <label>Base
+              <select id="stance">
+                <option value="ortodoxa">Ortodoxa (esquerda na frente)</option>
+                <option value="canhota">Canhota (direita na frente)</option>
+              </select>
+            </label>
+            <label>Sensibilidade <output id="sensOut">1.0</output>
+              <input id="sensitivity" type="range" min="0.5" max="2" step="0.1" value="1" />
+            </label>
+            <label>Modelo
+              <select id="model">
+                <option value="lite">Leve (celular)</option>
+                <option value="full">Completo (mais preciso)</option>
+              </select>
+            </label>
+            <label class="check"><input id="mirror" type="checkbox" checked /> Espelhar imagem</label>
+            <label class="check"><input id="sound" type="checkbox" checked /> Som a cada golpe</label>
+            <label class="check"><input id="debug" type="checkbox" /> Mostrar dados técnicos</label>
+          </div>
+          <pre id="debugOut" class="debug" hidden></pre>
+        </details>
+      </section>
+
+      <aside class="panel">
+        <div class="big">
+          <div><span id="total" class="num">0</span><span class="lbl">golpes</span></div>
+          <div><span id="ppm" class="num">0</span><span class="lbl">por minuto</span></div>
+          <div><span id="timer" class="num">0:00</span><span class="lbl">tempo</span></div>
+        </div>
+
+        <h2>Por tipo</h2>
+        <ul id="types" class="bars"></ul>
+
+        <h2>Por mão</h2>
+        <div class="hands">
+          <div><span id="handLeft" class="num small">0</span><span class="lbl">esquerda</span></div>
+          <div><span id="handRight" class="num small">0</span><span class="lbl">direita</span></div>
+          <div><span id="guardDown" class="num small warn">0</span><span class="lbl">guarda baixa</span></div>
+        </div>
+
+        <h2>Modo desafio</h2>
+        <p class="hint">O app fala um golpe e você tem pouco mais de 1 segundo para acertar o tipo.</p>
+        <div class="challenge">
+          <button id="btnChallenge">Começar desafio</button>
+          <span id="challengeScore" class="score">—</span>
+        </div>
+
+        <h2>Últimos golpes</h2>
+        <ol id="history" class="history"></ol>
+      </aside>
+    </main>
+
+    <footer class="foot">
+      Tudo roda no seu aparelho: o vídeo não é enviado para nenhum servidor.
+      As velocidades são estimativas do modelo de pose, não medições exatas.
+    </footer>
+
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>

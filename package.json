@@ -1,0 +1,9 @@
+{
+  "name": "selfdefense",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "npx -y serve@14.2.4 -l 8080 ."
+  }
+}
